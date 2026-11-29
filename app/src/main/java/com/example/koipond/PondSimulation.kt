@@ -539,6 +539,9 @@ class PondSimulation {
     private val sceneRenderer = OceanSceneRenderer()
     private val aquariumEngine = AquariumBiotopeEngine()
 
+    val activeAquariumSummary: String
+        get() = aquariumEngine.activeCommunitySummary
+
     fun summonAquariumCatNow(): String = aquariumEngine.summonCatVisitNow()
 
     // Unified Zero-Allocation Depth-Sorted Draw Queue (Painter's Algorithm across ALL creatures & 3D flora!)

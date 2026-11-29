@@ -344,7 +344,8 @@ class SettingsActivity : AppCompatActivity() {
                 val visitor = asciiPondView.shuffleEcosystem()
                 textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_accent2))
                 if (currentConfig.sceneBiome == SceneBiome.AQUARIUM) {
-                    textHuntStatus.text = "aquarium ... ~ refreshed betta morphs!"
+                    textBiomeStatus.text = "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
+                    textHuntStatus.text = "aquarium ... ~ refreshed bettas & tankmates!"
                 } else {
                     textHuntStatus.text = "ocean ... ~ " + visitor + " gliding past window"
                 }
@@ -696,7 +697,7 @@ class SettingsActivity : AppCompatActivity() {
         val isAquarium = currentConfig.sceneBiome == SceneBiome.AQUARIUM
 
         textBiomeStatus.text = if (isAquarium) {
-            "aquarium ... bettas · rasboras · glass cat · kuhli · cleaners"
+            "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
         } else {
             "biome ... " + asciiPondView.simulation.activeSpeciesSummary
         }

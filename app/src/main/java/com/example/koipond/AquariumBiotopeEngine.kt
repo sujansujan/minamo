@@ -160,6 +160,17 @@ class AquariumBiotopeEngine {
         var phase: Float = 0f
     )
 
+    private enum class ShoalSpecies(val displayName: String) {
+        HARLEQUIN_RASBORA("harlequin rasboras"),
+        CARDINAL_TETRA("cardinal tetras"),
+        CELESTIAL_PEARL_DANIO("galaxy danios")
+    }
+
+    private enum class PairSpecies(val displayName: String) {
+        GLASS_CATFISH("glass catfish"),
+        HONEY_GOURAMI("honey gouramis")
+    }
+
     private class HarlequinRasbora(
         var x: Float = 0f,
         var y: Float = 0f,
@@ -168,7 +179,9 @@ class AquariumBiotopeEngine {
         var vy: Float = 0f,
         var vz: Float = 0f,
         var phase: Float = 0f,
-        var dartTimer: Float = 0f
+        var dartTimer: Float = 0f,
+        var smoothFacing: Float = 1f,
+        var smoothPitch: Float = 0f
     )
 
     private class GlassCatfish(
@@ -176,8 +189,11 @@ class AquariumBiotopeEngine {
         var normY: Float,
         var zDepth: Float,
         var phase: Float,
-        val anchorX: Float,
-        val anchorY: Float,
+        var vx: Float = 0.03f,
+        var vy: Float = 0f,
+        var vz: Float = 0f,
+        var smoothFacing: Float = 1f,
+        var smoothPitch: Float = 0f,
         var spookOffset: Float = 0f
     )
 
@@ -355,18 +371,27 @@ class AquariumBiotopeEngine {
         CherryShrimp(4, 0.0f, 0.78f, -1f, phase = 4.9f)  // Background moss (smaller & depth-hazed!)
     )
 
-    // Unique Southeast Asian Community Tankmates (Betta-Compatible!)
-    private val rasboras = Array(5) { HarlequinRasbora() }
+    // Unique Rotating Community Tankmates (Spacious 4-fish shoal + 2 free-swimming pair fish — never crowded!)
+    private var activeShoalSpecies = ShoalSpecies.HARLEQUIN_RASBORA
+    private var activePairSpecies = PairSpecies.GLASS_CATFISH
+    private val rasboras = Array(4) { HarlequinRasbora() }
     private var rasboraGoalX = 0.36f
     private var rasboraGoalY = 0.30f
     private var rasboraGoalZ = 0.36f
     private var rasboraGoalTimer = 4.5f
 
     private val glassCats = arrayOf(
-        GlassCatfish(0.24f, 0.31f, 0.38f, 0.4f, 0.24f, 0.31f),
-        GlassCatfish(0.32f, 0.39f, 0.60f, 2.3f, 0.32f, 0.39f)
+        GlassCatfish(0.28f, 0.34f, 0.36f, 0.4f),
+        GlassCatfish(0.36f, 0.40f, 0.54f, 2.3f)
     )
+    private var pairGoalX = 0.68f
+    private var pairGoalY = 0.36f
+    private var pairGoalZ = 0.44f
+    private var pairHoverTimer = 2.4f
     private val kuhli = KuhliLoach()
+
+    val activeCommunitySummary: String
+        get() = "bettas · " + activeShoalSpecies.displayName + " · " + activePairSpecies.displayName + " · kuhli"
 
     // Reactive Spring-Damped Plant Sway (passing fish physically part the foreground Vallisneria!)
     private var leftPlantBend = 0f
@@ -541,6 +566,12 @@ class AquariumBiotopeEngine {
             bettas[i].finTip = m[4]
             bettas[i].spotCol = m[5]
         }
+        // Rotate community shoal & pair species cleanly on shuffle/unlock so you see more fish without crowding!
+        val shoalEntries = ShoalSpecies.entries
+        val nextShoalIdx = (activeShoalSpecies.ordinal + 1 + r.nextInt(shoalEntries.size - 1)) % shoalEntries.size
+        activeShoalSpecies = shoalEntries[nextShoalIdx]
+        val pairEntries = PairSpecies.entries
+        activePairSpecies = pairEntries[(activePairSpecies.ordinal + 1) % pairEntries.size]
     }
 
     fun onTouch(screenX: Float, screenY: Float) {
@@ -1443,10 +1474,10 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Hide behind foreground Vallisneria or tucked under spiderwood cave arch!
-                                roll < (if (aqPal.isNight) 0.30f else 0.34f) && b.hideCooldown <= 0f -> {
+                                roll < (if (aqPal.isNight) 0.28f else 0.28f) && b.hideCooldown <= 0f -> {
                                     b.state = BettaState.HIDE
-                                    b.stateTimer = 4.5f + rand.nextFloat() * 4.5f
-                                    b.hideCooldown = 14f + rand.nextFloat() * 10f
+                                    b.stateTimer = 3.0f + rand.nextFloat() * 2.8f
+                                    b.hideCooldown = 16f + rand.nextFloat() * 12f
                                     when (b.hideAnchorIdx) {
                                         0 -> { b.targetX = 0.10f; b.targetY = 0.56f; b.targetZ = 0.82f }
                                         1 -> { b.targetX = 0.89f; b.targetY = 0.54f; b.targetZ = 0.82f }
@@ -1454,9 +1485,9 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Lounge on broad Java Fern / Anubias hammock leaves or under frogbit roots!
-                                roll < (if (aqPal.isNight) 0.56f else 0.48f) -> {
+                                roll < (if (aqPal.isNight) 0.48f else 0.40f) -> {
                                     b.state = BettaState.REST
-                                    b.stateTimer = 4.0f + rand.nextFloat() * 3.8f
+                                    b.stateTimer = 2.8f + rand.nextFloat() * 2.6f
                                     when (b.restAnchorIdx) {
                                         0 -> { b.targetX = 0.64f; b.targetY = 0.56f; b.targetZ = 0.44f }
                                         1 -> { b.targetX = 0.44f; b.targetY = 0.64f; b.targetZ = 0.48f }
@@ -1464,9 +1495,9 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Curiously inspect a shrimp or front-glass Otocinclus!
-                                roll < 0.60f && enableCleaners -> {
+                                roll < 0.52f && enableCleaners -> {
                                     b.state = BettaState.INSPECT
-                                    b.stateTimer = 2.6f + rand.nextFloat() * 1.8f
+                                    b.stateTimer = 2.4f + rand.nextFloat() * 1.6f
                                     val sh = shrimps[rand.nextInt(shrimps.size)]
                                     val sx = evalShrimpHomeX(sh.homeKind, sh.t)
                                     val sy = evalShrimpHomeY(sh.homeKind, sh.t)
@@ -1474,13 +1505,13 @@ class AquariumBiotopeEngine {
                                     b.targetY = ((sy - waterY) / waterSpanY - 0.08f).coerceIn(0.16f, 0.82f)
                                     b.targetZ = evalShrimpHomeZ(sh.homeKind).coerceIn(0.16f, 0.76f)
                                 }
-                                roll < 0.72f -> {
+                                roll < 0.60f -> {
                                     b.state = BettaState.HOVER
-                                    b.stateTimer = 2.2f + rand.nextFloat() * 2.4f
+                                    b.stateTimer = 1.8f + rand.nextFloat() * 1.8f
                                 }
                                 else -> {
                                     b.state = BettaState.CRUISE
-                                    b.stateTimer = 3.0f + rand.nextFloat() * 3.4f
+                                    b.stateTimer = 3.4f + rand.nextFloat() * 3.6f
                                     b.targetX = 0.12f + rand.nextFloat() * 0.76f
                                     b.targetY = 0.12f + rand.nextFloat() * 0.72f
                                     b.targetZ = 0.12f + rand.nextFloat() * 0.76f // Full front-glass <-> back-plant 3D freedom!
@@ -1565,8 +1596,10 @@ class AquariumBiotopeEngine {
             if (hz < 0.10f) b.vz += (0.10f - hz) * 1.8f * dt
             if (hz > 0.88f) b.vz -= (hz - 0.88f) * 1.8f * dt
 
-            b.nx[0] = (hx + b.vx * dt).coerceIn(tankX + tankW * 0.04f, tankX + tankW * 0.96f)
-            b.ny[0] = (hy + b.vy * dt).coerceIn(waterY + tankH * 0.018f, sandY - tankH * 0.045f)
+            // Organic burst-and-coast tail propulsion pulse (subtle natural glide surge!)
+            val thrustPulse = 1f + sin(b.swimPhase) * (if (b.state == BettaState.CRUISE) 0.13f else 0.05f)
+            b.nx[0] = (hx + b.vx * thrustPulse * dt).coerceIn(tankX + tankW * 0.04f, tankX + tankW * 0.96f)
+            b.ny[0] = (hy + b.vy * thrustPulse * dt).coerceIn(waterY + tankH * 0.018f, sandY - tankH * 0.045f)
             b.nz[0] = (hz + b.vz * dt).coerceIn(0.08f, 0.90f)
 
             b.speed = sqrtSafe(b.vx * b.vx + b.vy * b.vy + (b.vz * zScalePx) * (b.vz * zScalePx))
@@ -1575,25 +1608,24 @@ class AquariumBiotopeEngine {
             val targetFacing = if (b.vx >= 0f) 1f else -1f
             b.smoothFacing += (targetFacing - b.smoothFacing) * (1f - exp(-5.2f * dt))
             // Smooth capped oscillation speeds prevent aliasing/stuttering on fast turns or 30fps!
-            b.swimPhase = (b.swimPhase + dt * (2.3f + (spdNorm * 18f).coerceAtMost(7.2f))) % 628.3185f
+            b.swimPhase = (b.swimPhase + dt * (2.3f + (spdNorm * 16f).coerceAtMost(6.4f))) % 628.3185f
             b.pecPhase = (b.pecPhase + dt * (if (b.variety == BettaVariety.DUMBO_VEIL) (2.5f + (spdNorm * 6.5f).coerceAtMost(2.6f)) else (3.4f + (spdNorm * 9.0f).coerceAtMost(3.5f)))) % 628.3185f
 
+            // Clean damped follow-the-leader 3D backbone (kink-free! Traveling S-wave applied smoothly at render!)
             for (i in 1 until SPINE_N) {
                 val px = b.nx[i - 1]; val py = b.ny[i - 1]; val pz = b.nz[i - 1]
                 var sdx = b.nx[i] - px; var sdy = b.ny[i] - py; var sdzPx = (b.nz[i] - pz) * zScalePx
                 var d = sqrtSafe(sdx * sdx + sdy * sdy + sdzPx * sdzPx)
-                if (d < 0.001f) { sdx = -1f; d = 1f }
+                if (d < 0.001f) { sdx = -b.smoothFacing.coerceIn(-1f, 1f); d = 1f }
 
                 val frac = i.toFloat() / (SPINE_N - 1).toFloat()
-                val waveAmp = (0.35f + frac * frac * 2.3f) * (0.42f + (spdNorm * 7.5f).coerceAtMost(1.0f) * 0.78f) * (segLen * 0.34f)
-                val wave = sin(b.swimPhase - i * 0.56f) * waveAmp
                 val hLen = hypot(sdx, sdzPx).coerceAtLeast(0.001f)
                 val perpX = -sdzPx / hLen; val perpZ = sdx / hLen
-                val hoverDriftY = sin(b.swimPhase * 0.5f - i * 0.45f) * frac * (segLen * 0.11f)
+                val gentleZSwish = sin(b.swimPhase - i * 0.52f) * (0.20f + frac * frac * 1.15f) * (segLen * 0.16f)
 
-                val tx = px + (sdx / d) * segLen + perpX * wave * dt * 9.5f
-                val ty = py + (sdy / d) * segLen + hoverDriftY * dt * 7.5f
-                val tzPx = pz * zScalePx + (sdzPx / d) * segLen + perpZ * wave * dt * 9.5f
+                val tx = px + (sdx / d) * segLen + perpX * gentleZSwish * dt * 4.5f
+                val ty = py + (sdy / d) * segLen
+                val tzPx = pz * zScalePx + (sdzPx / d) * segLen + perpZ * gentleZSwish * dt * 4.5f
 
                 val rdx = tx - px; val rdy = ty - py; val rdzPx = tzPx - pz * zScalePx
                 val rd = sqrtSafe(rdx * rdx + rdy * rdy + rdzPx * rdzPx).coerceAtLeast(0.001f)
@@ -1724,18 +1756,71 @@ class AquariumBiotopeEngine {
             r.x = (r.x + r.vx * dt).coerceIn(tankX + tankW * 0.07f, tankX + tankW * 0.93f)
             r.y = (r.y + r.vy * dt).coerceIn(waterY + tankH * 0.055f, sandY - tankH * 0.14f)
             r.z = (r.z + r.vz * dt).coerceIn(0.14f, 0.78f)
-            r.phase = (r.phase + dt * (6.2f + (spd / tankW.coerceAtLeast(1f)).coerceAtMost(0.22f) * 28f)) % 628.3185f
+            r.phase = (r.phase + dt * (5.6f + (spd / tankW.coerceAtLeast(1f)).coerceAtMost(0.22f) * 24f)) % 628.3185f
+            val rTgtFace = if (r.vx >= 0f) 1f else -1f
+            r.smoothFacing += (rTgtFace - r.smoothFacing) * (1f - exp(-7.5f * dt))
+            val rTgtPitch = (atan2(r.vy, abs(r.vx).coerceAtLeast(8f)) * (180f / PI.toFloat())).coerceIn(-24f, 24f)
+            r.smoothPitch += (rTgtPitch - r.smoothPitch) * (1f - exp(-6.5f * dt))
         }
 
-        // B. Ethereal Glass Catfish (hovering serenely in the shady lily-pipe current with continuous ribbon-fin ripple!)
+        // B. Free-Swimming Gliding Pair (Glass Catfish OR Golden Honey Gouramis!)
+        // Cruises gracefully as a synchronized pair across the entire tank with serene 3-5s hover pauses!
+        val leadDist = hypot(pairGoalX - glassCats[0].normX, pairGoalY - glassCats[0].normY)
+        if (leadDist < 0.055f) {
+            pairHoverTimer -= dt
+            if (pairHoverTimer <= 0f) {
+                pairGoalX = 0.16f + rand.nextFloat() * 0.68f
+                pairGoalY = 0.18f + rand.nextFloat() * 0.44f
+                pairGoalZ = 0.22f + rand.nextFloat() * 0.50f
+                pairHoverTimer = 3.2f + rand.nextFloat() * 2.8f
+            }
+        }
         for (i in glassCats.indices) {
             val g = glassCats[i]
-            g.phase = (g.phase + dt * 4.6f) % 628.3185f
-            if (g.spookOffset > 0f) g.spookOffset = (g.spookOffset - dt * 0.55f).coerceAtLeast(0f)
-            val driftX = sin(simTime * 0.42f + i * 2.1f) * 0.024f - g.spookOffset * 0.06f
-            val driftY = cos(simTime * 0.65f + i * 1.6f) * 0.022f + g.spookOffset * 0.08f
-            g.normX = (g.anchorX + driftX).coerceIn(0.12f, 0.48f)
-            g.normY = (g.anchorY + driftY).coerceIn(0.18f, 0.64f)
+            g.phase = (g.phase + dt * (if (activePairSpecies == PairSpecies.GLASS_CATFISH) 4.4f else 3.8f)) % 628.3185f
+            if (g.spookOffset > 0f) {
+                g.spookOffset = (g.spookOffset - dt * 0.65f).coerceAtLeast(0f)
+                if (i == 0 && g.spookOffset > 0.85f) {
+                    pairGoalX = (if (g.normX < 0.5f) 0.76f else 0.24f)
+                    pairGoalY = 0.24f + rand.nextFloat() * 0.30f
+                    pairHoverTimer = 2.0f
+                }
+            }
+            val offX = if (i == 0) 0f else (if (g.smoothFacing >= 0f) -0.075f else 0.075f)
+            val offY = if (i == 0) 0f else 0.055f
+            val offZ = if (i == 0) 0f else 0.12f
+            val tx = (pairGoalX + offX).coerceIn(0.12f, 0.88f)
+            val ty = (pairGoalY + offY).coerceIn(0.16f, 0.68f)
+            val tz = (pairGoalZ + offZ).coerceIn(0.18f, 0.76f)
+            val dx = tx - g.normX
+            val dy = ty - g.normY
+            val dz = tz - g.zDepth
+            val dist = hypot(dx, dy)
+            val spdCap = (if (g.spookOffset > 0.1f) 0.16f else 0.068f) * nightCalm
+            val desVx: Float
+            val desVy: Float
+            if (dist > 0.035f) {
+                val ramp = (dist / 0.12f).coerceIn(0.22f, 1f)
+                desVx = (dx / dist) * spdCap * ramp
+                desVy = (dy / dist) * spdCap * ramp
+            } else {
+                // Gentle current hover bobbing while pausing together
+                desVx = sin(simTime * 0.7f + i * 1.9f) * 0.008f
+                desVy = cos(simTime * 0.9f + i * 1.4f) * 0.008f
+            }
+            val blend = (dt * (if (g.spookOffset > 0.1f) 4.2f else 2.0f)).coerceAtMost(1f)
+            g.vx += (desVx - g.vx) * blend
+            g.vy += (desVy - g.vy) * blend
+            g.vz += ((dz * 0.65f) - g.vz) * blend
+            g.normX = (g.normX + g.vx * dt).coerceIn(0.10f, 0.90f)
+            g.normY = (g.normY + g.vy * dt).coerceIn(0.14f, 0.70f)
+            g.zDepth = (g.zDepth + g.vz * dt).coerceIn(0.16f, 0.78f)
+            if (abs(g.vx) > 0.012f) {
+                val tgtFace = if (g.vx >= 0f) 1f else -1f
+                g.smoothFacing += (tgtFace - g.smoothFacing) * (1f - exp(-5.0f * dt))
+            }
+            val tgtPitch = (atan2(g.vy, abs(g.vx).coerceAtLeast(0.025f)) * (180f / PI.toFloat())).coerceIn(-18f, 18f)
+            g.smoothPitch += (tgtPitch - g.smoothPitch) * (1f - exp(-4.8f * dt))
         }
 
         // C. Banded Kuhli Loach (10-joint articulated sinuous slitherer weaving in & out of the spiderwood cave!)
@@ -3079,6 +3164,7 @@ class AquariumBiotopeEngine {
         val fogAmt = depthFog(avgZ)
         val unitLen = (tankW * 0.074f).coerceIn(24f, 76f)
 
+        val spdNormForWave = (b.speed / tankW.coerceAtLeast(1f)).coerceIn(0f, 0.35f)
         for (i in 0 until SPINE_N) {
             projX[i] = b.nx[i]
             projY[i] = b.ny[i]
@@ -3099,12 +3185,20 @@ class AquariumBiotopeEngine {
             val blendedSign = if (abs(tx) < 0.35f) b.smoothFacing else sideSign
             var ux = ty * blendedSign
             var uy = -abs(tx)
-            // Keep dorsal pointing skyward even during steep dives/climbs
             val fore = (len / (bettaSegLen() * 0.72f)).coerceIn(0f, 1f)
             ux *= fore
             uy = uy * fore - (1f - fore * 0.65f)
             val uLen = hypot(ux, uy).coerceAtLeast(0.001f)
             upX[i] = ux / uLen; upY[i] = uy / uLen
+        }
+
+        // Apply buttery-smooth continuous traveling S-wave curvature perpendicular to the spine (head stays steady, tail flows!)
+        for (i in 2 until SPINE_N) {
+            val frac = (i - 1).toFloat() / (SPINE_N - 2).toFloat()
+            val amp = unitLen * (0.045f + spdNormForWave * 0.16f) * frac * frac * projS[i]
+            val wave = sin(b.swimPhase - i * 0.54f) * amp
+            projX[i] += upX[i] * wave * 0.42f
+            projY[i] += upY[i] * wave * 0.42f
         }
 
         val spdNorm = b.speed / tankW.coerceAtLeast(1f)
@@ -3191,16 +3285,17 @@ class AquariumBiotopeEngine {
         strokePaint.strokeWidth = 1.10f
         canvas.drawPath(bodyPath, strokePaint)
 
-        // 5. VENTRAL RIBBONS & PECTORAL FINS (ENORMOUS luminous ruffled butterfly-wing ears on DUMBO_VEIL!)
+        // 5. VENTRAL RIBBONS & PECTORAL FINS (Undulating silk ribbons + luminous Dumbo butterfly wings!)
         val pecFlut = sin(b.pecPhase) * (unitLen * 0.095f) * projS[2]
+        val ventLag = sin(b.swimPhase * 0.85f - 1.3f) * (unitLen * 0.065f) * projS[3]
         detailPath.reset()
         detailPath.moveTo(projX[2] - upX[2] * unitLen * 0.11f * projS[2], projY[2] - upY[2] * unitLen * 0.11f * projS[2])
         val ventScale = if (b.variety == BettaVariety.PLAKAT) 0.58f else 1.0f
         detailPath.quadTo(
-            projX[3] - upX[3] * unitLen * 0.28f * ventScale * projS[3],
-            projY[3] - upY[3] * unitLen * 0.28f * ventScale * projS[3],
-            projX[4] - upX[4] * unitLen * 0.36f * ventScale * projS[4] - tangX[4] * unitLen * 0.06f,
-            projY[4] - upY[4] * unitLen * 0.36f * ventScale * projS[4]
+            projX[3] - upX[3] * unitLen * 0.28f * ventScale * projS[3] - tangX[3] * ventLag * 0.5f,
+            projY[3] - upY[3] * unitLen * 0.28f * ventScale * projS[3] - tangY[3] * ventLag * 0.5f,
+            projX[4] - upX[4] * unitLen * 0.36f * ventScale * projS[4] - tangX[4] * (unitLen * 0.06f + ventLag),
+            projY[4] - upY[4] * unitLen * 0.36f * ventScale * projS[4] - tangY[4] * (unitLen * 0.06f + ventLag)
         )
         strokePaint.color = finTipCol
         strokePaint.strokeWidth = (unitLen * 0.048f * projS[2]).coerceIn(1.2f, 2.8f)
@@ -3290,20 +3385,26 @@ class AquariumBiotopeEngine {
         veilPath.reset()
         veilPath.moveTo(projX[startI] + sign * upX[startI] * unitLen * 0.09f * projS[startI], projY[startI] + sign * upY[startI] * unitLen * 0.09f * projS[startI])
         if (variety == BettaVariety.CROWNTAIL) {
-            // Dramatic Crowntail web-reduced comb spikes extending beyond recessed webbing!
+            // Show-grade Lace Crowntail: graceful curved concave crescent scallops (NO jagged zig-zags!)
             for (i in startI..endI) {
                 val baseX = projX[i] + sign * upX[i] * unitLen * 0.06f * projS[i]
                 val baseY = projY[i] + sign * upY[i] * unitLen * 0.06f * projS[i]
-                val spikeX = baseX + (outX[i] - baseX) * 1.18f
-                val spikeY = baseY + (outY[i] - baseY) * 1.18f
-                veilPath.lineTo(spikeX, spikeY)
-                if (i < endI) {
-                    val midBaseX = (projX[i] + projX[i + 1]) * 0.5f
-                    val midBaseY = (projY[i] + projY[i + 1]) * 0.5f
-                    val midOutX = (outX[i] + outX[i + 1]) * 0.5f
-                    val midOutY = (outY[i] + outY[i + 1]) * 0.5f
-                    // Deep ~45% scallop web cutout between comb rays!
-                    veilPath.lineTo(midBaseX + (midOutX - midBaseX) * 0.52f, midBaseY + (midOutY - midBaseY) * 0.52f)
+                // Gently swept backward lace tip
+                val tipX = baseX + (outX[i] - baseX) * 1.12f - tangX[i] * unitLen * 0.045f * projS[i]
+                val tipY = baseY + (outY[i] - baseY) * 1.12f - tangY[i] * unitLen * 0.045f * projS[i]
+                if (i == startI) {
+                    veilPath.quadTo((baseX + tipX) * 0.5f, (baseY + tipY) * 0.5f, tipX, tipY)
+                } else {
+                    val prevBaseX = projX[i - 1] + sign * upX[i - 1] * unitLen * 0.06f * projS[i - 1]
+                    val prevBaseY = projY[i - 1] + sign * upY[i - 1] * unitLen * 0.06f * projS[i - 1]
+                    val midBaseX = (prevBaseX + baseX) * 0.5f
+                    val midBaseY = (prevBaseY + baseY) * 0.5f
+                    val midOutX = (outX[i - 1] + outX[i]) * 0.5f
+                    val midOutY = (outY[i - 1] + outY[i]) * 0.5f
+                    // Smooth concave Victorian-lace arch curving inward between crown rays!
+                    val archCtrlX = midBaseX + (midOutX - midBaseX) * 0.44f
+                    val archCtrlY = midBaseY + (midOutY - midBaseY) * 0.44f
+                    veilPath.quadTo(archCtrlX, archCtrlY, tipX, tipY)
                 }
             }
         } else {
@@ -3317,20 +3418,19 @@ class AquariumBiotopeEngine {
         veilPath.close()
         fillPaint.color = fillCol
         canvas.drawPath(veilPath, fillPaint)
-        // Luminous backlit inner silk highlight wash along fin core!
-        if (variety != BettaVariety.CROWNTAIL) {
-            detailPath.reset()
-            for (i in startI..endI) {
-                val mx = projX[i] + (outX[i] - projX[i]) * 0.62f
-                val my = projY[i] + (outY[i] - projY[i]) * 0.62f
-                if (i == startI) detailPath.moveTo(mx, my) else detailPath.lineTo(mx, my)
-            }
-            strokePaint.color = withAlpha(tipCol, 95)
-            strokePaint.strokeWidth = (unitLen * 0.09f).coerceIn(1.8f, 5.2f)
-            canvas.drawPath(detailPath, strokePaint)
+        // Luminous backlit inner silk highlight wash along fin core (all varieties, including Crowntail!)
+        detailPath.reset()
+        for (i in startI..endI) {
+            val mx = projX[i] + (outX[i] - projX[i]) * 0.58f
+            val my = projY[i] + (outY[i] - projY[i]) * 0.58f
+            if (i == startI) detailPath.moveTo(mx, my) else detailPath.lineTo(mx, my)
         }
-        strokePaint.color = if (variety == BettaVariety.CROWNTAIL) tipCol else rimCol
-        strokePaint.strokeWidth = if (variety == BettaVariety.CROWNTAIL) 1.25f else 0.95f
+        strokePaint.color = withAlpha(tipCol, if (variety == BettaVariety.CROWNTAIL) 82 else 95)
+        strokePaint.strokeWidth = (unitLen * 0.085f).coerceIn(1.6f, 4.8f)
+        canvas.drawPath(detailPath, strokePaint)
+
+        strokePaint.color = if (variety == BettaVariety.CROWNTAIL) withAlpha(tipCol, 175) else rimCol
+        strokePaint.strokeWidth = if (variety == BettaVariety.CROWNTAIL) 1.05f else 0.95f
         canvas.drawPath(veilPath, strokePaint)
     }
 
@@ -3359,39 +3459,83 @@ class AquariumBiotopeEngine {
 
         when (b.variety) {
             BettaVariety.CROWNTAIL -> {
-                // Iconic Spiky Crowntail: 7 long curved crown rays with deep 45% web cutouts!
-                val ext = max(unitLen * 0.44f * tbS, tSpread * 1.45f)
-                val fanSpan = unitLen * 0.50f * billow * tbS
+                // Show-Grade Double-Ray Lace Crowntail:
+                // Smooth concave-scalloped translucent silk veil + curved flowing gossamer crown filaments (ZERO rigid spikes!)
+                val ext = max(unitLen * 0.44f * tbS, tSpread * 1.42f)
+                val fanSpan = unitLen * 0.52f * billow * tbS
+                val rays = 8
+
+                // 1. Flowing concave-scalloped silk webbing fan
                 veilPath.reset()
-                veilPath.moveTo(tbX + upX[6] * unitLen * 0.05f * tbS, tbY + upY[6] * unitLen * 0.05f * tbS)
-                val rays = 7
+                veilPath.moveTo(tbX + upX[6] * unitLen * 0.055f * tbS, tbY + upY[6] * unitLen * 0.055f * tbS)
+                var prevX = 0f; var prevY = 0f
                 for (r in 0 until rays) {
                     val f = (r / (rays - 1f)) * 2f - 1f // -1..+1
-                    val rayLen = ext * (1.16f - abs(f) * 0.14f)
-                    val rx = tbX + dirX * rayLen + nuX * (fanSpan * f)
-                    val ry = tbY + dirY * rayLen + nuY * (fanSpan * f)
-                    veilPath.lineTo(rx, ry)
-                    if (r < rays - 1) {
-                        val fm = ((r + 0.5f) / (rays - 1f)) * 2f - 1f
-                        val cutLen = ext * 0.54f
-                        veilPath.lineTo(tbX + dirX * cutLen + nuX * (fanSpan * fm * 0.65f), tbY + dirY * cutLen + nuY * (fanSpan * fm * 0.65f))
+                    val rayRipple = sin(b.swimPhase * 0.88f - 1.95f - r * 0.42f) * unitLen * 0.052f * tbS
+                    val arcEnv = 1.06f - f * f * 0.20f
+                    val rx = tbX + dirX * (ext * arcEnv) + nuX * (fanSpan * f + rayRipple) + lagX * 0.7f
+                    val ry = tbY + dirY * (ext * arcEnv) + nuY * (fanSpan * f + rayRipple) + lagY * 0.7f
+                    if (r == 0) {
+                        veilPath.quadTo(tmX + nuX * fanSpan * (-0.82f), tmY + nuY * fanSpan * (-0.82f), rx, ry)
+                    } else {
+                        val fm = ((r - 0.5f) / (rays - 1f)) * 2f - 1f
+                        // Graceful concave crescent scallop arch pulled softly inward between rays!
+                        val scallopLen = ext * (0.66f - fm * fm * 0.14f)
+                        val ctrlX = tbX + dirX * scallopLen + nuX * (fanSpan * fm * 0.80f) + lagX * 0.45f
+                        val ctrlY = tbY + dirY * scallopLen + nuY * (fanSpan * fm * 0.80f) + lagY * 0.45f
+                        veilPath.quadTo(ctrlX, ctrlY, rx, ry)
                     }
+                    prevX = rx; prevY = ry
                 }
-                veilPath.lineTo(tbX - upX[6] * unitLen * 0.05f * tbS, tbY - upY[6] * unitLen * 0.05f * tbS)
+                veilPath.quadTo(tmX + nuX * fanSpan * 0.82f, tmY + nuY * fanSpan * 0.82f, tbX - upX[6] * unitLen * 0.055f * tbS, tbY - upY[6] * unitLen * 0.055f * tbS)
                 veilPath.close()
+
                 fillPaint.color = finBaseCol
                 canvas.drawPath(veilPath, fillPaint)
-                strokePaint.color = finTipCol
-                strokePaint.strokeWidth = (unitLen * 0.044f).coerceIn(1.1f, 2.4f)
+
+                // Soft glowing inner translucent rose/magenta silk wash
+                detailPath.reset()
+                detailPath.moveTo(tbX + upX[6] * unitLen * 0.04f * tbS, tbY + upY[6] * unitLen * 0.04f * tbS)
+                detailPath.cubicTo(
+                    tmX + nuX * fanSpan * 0.82f, tmY + nuY * fanSpan * 0.82f,
+                    tbX + dirX * ext * 0.72f + nuX * fanSpan * 0.62f + lagX * 0.5f,
+                    tbY + dirY * ext * 0.72f + nuY * fanSpan * 0.62f + lagY * 0.5f,
+                    tbX + dirX * ext * 0.78f + lagX * 0.6f, tbY + dirY * ext * 0.78f + lagY * 0.6f
+                )
+                detailPath.cubicTo(
+                    tbX + dirX * ext * 0.72f - nuX * fanSpan * 0.62f + lagX * 0.5f,
+                    tbY + dirY * ext * 0.72f - nuY * fanSpan * 0.62f + lagY * 0.5f,
+                    tmX - nuX * fanSpan * 0.82f, tmY - nuY * fanSpan * 0.82f,
+                    tbX - upX[6] * unitLen * 0.04f * tbS, tbY - upY[6] * unitLen * 0.04f * tbS
+                )
+                detailPath.close()
+                fillPaint.color = withAlpha(finMidCol, 145)
+                canvas.drawPath(detailPath, fillPaint)
+
+                // Delicate luminous scalloped lace rim
+                strokePaint.color = withAlpha(finTipCol, 165)
+                strokePaint.strokeWidth = (unitLen * 0.030f).coerceIn(0.95f, 1.85f)
                 canvas.drawPath(veilPath, strokePaint)
-                // Crisp radiating spiky crown needles extending past the tips!
-                strokePaint.color = finTipCol
-                strokePaint.strokeWidth = (unitLen * 0.032f).coerceIn(1.0f, 2.0f)
-                for (r in 0 until rays) {
-                    val f = (r / (rays - 1f)) * 2f - 1f
-                    val rayLen = ext * (1.26f - abs(f) * 0.14f)
-                    canvas.drawLine(tbX, tbY, tbX + dirX * rayLen + nuX * (fanSpan * f * 1.05f), tbY + dirY * rayLen + nuY * (fanSpan * f * 1.05f), strokePaint)
+
+                // 2. Graceful Curved Flowing Crown-Ray Filaments (smooth quadTo arcs trailing with silk lag!)
+                if (!isBatterySaver) {
+                    strokePaint.color = withAlpha(finTipCol, 195)
+                    strokePaint.strokeWidth = (unitLen * 0.026f).coerceIn(0.85f, 1.65f)
+                    for (r in 0 until rays) {
+                        val f = (r / (rays - 1f)) * 2f - 1f
+                        val rayRipple = sin(b.swimPhase * 0.88f - 1.95f - r * 0.42f) * unitLen * 0.062f * tbS
+                        val arcEnv = 1.15f - f * f * 0.20f
+                        val midX = tmX + nuX * (fanSpan * f * 0.60f)
+                        val midY = tmY + nuY * (fanSpan * f * 0.60f)
+                        val tipX = tbX + dirX * (ext * arcEnv) + nuX * (fanSpan * f * 1.03f + rayRipple) + lagX * 0.85f
+                        val tipY = tbY + dirY * (ext * arcEnv) + nuY * (fanSpan * f * 1.03f + rayRipple) + lagY * 0.85f
+                        detailPath.reset()
+                        detailPath.moveTo(tbX, tbY)
+                        detailPath.quadTo(midX, midY, tipX, tipY)
+                        canvas.drawPath(detailPath, strokePaint)
+                    }
                 }
+                if (prevX != prevY) Unit
             }
             BettaVariety.DUMBO_VEIL -> {
                 // Long graceful asymmetric drooping pointed Veiltail!
@@ -3491,87 +3635,204 @@ class AquariumBiotopeEngine {
     // =========================================================================
 
     /**
-     * Harlequin Rasbora (Trigonostigma heteromorpha):
-     * Coppery-rose-amber iridescent torpedo body + iconic velvet-black rear triangular wedge + forked orange tail!
+     * Rotating Nano Shoal Renderer (never crowds the tank — 4 sleek nano fish!):
+     * - HARLEQUIN_RASBORA: Coppery-rose body + velvet-black rear triangular wedge
+     * - CARDINAL_TETRA: Iridescent electric-cyan neon dorsal stripe + blazing ruby lower band
+     * - CELESTIAL_PEARL_DANIO ("Galaxy Rasbora"): Sapphire-slate body with pearlescent gold stars & crimson striped fins!
      */
     private fun drawHarlequinRasbora(canvas: Canvas, r: HarlequinRasbora) {
         val sc = (tankW * 0.0022f).coerceIn(0.75f, 2.25f) * perspScale(r.z)
         val fog = depthFog(r.z)
         val sunBoost = if (isInLightShaft(r.x)) (if (aqPal.isNight) 0.14f else 0.28f) else 0f
-        val copperLit = TimeOfDayPalette.lerpColor(0xFFEA8A54.toInt(), aqPal.lampGlow, sunBoost)
-        val copperCol = TimeOfDayPalette.lerpColor(copperLit, aqPal.fogColor, fog) or (0xFF shl 24)
-        val silverBelly = TimeOfDayPalette.lerpColor(0xFFF6DEC8.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
-        val wedgeCol = TimeOfDayPalette.lerpColor(0xFF1D1D24.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
-        val finCol = withAlpha(TimeOfDayPalette.lerpColor(0xFFFFA86C.toInt(), aqPal.fogColor, fog), 178)
         val wag = sin(r.phase) * 2.1f * sc
-        val facingRight = r.vx >= 0f
-        val pitch = (atan2(r.vy, abs(r.vx).coerceAtLeast(6f)) * (180f / PI.toFloat())).coerceIn(-28f, 28f)
+        val bodyFlex = sin(r.phase - 0.8f) * 0.75f * sc
+        val facingRight = r.smoothFacing >= 0f
 
         canvas.save()
         canvas.translate(r.x, r.y)
         if (!facingRight) canvas.scale(-1f, 1f)
-        canvas.rotate(pitch)
+        canvas.rotate(r.smoothPitch)
 
-        // Delicate orange-tinted dorsal & anal fins + forked undulating tail
-        fillPaint.color = finCol
-        strokePaint.color = withAlpha(aqPal.contour, 150)
-        strokePaint.strokeWidth = 0.72f
-        shapePath.reset()
-        shapePath.moveTo(1.2f * sc, -4.0f * sc)
-        shapePath.quadTo(-1.8f * sc, -9.8f * sc, -5.2f * sc, -3.2f * sc)
-        shapePath.close()
-        canvas.drawPath(shapePath, fillPaint)
+        when (activeShoalSpecies) {
+            ShoalSpecies.CARDINAL_TETRA -> {
+                val neonCyan = TimeOfDayPalette.lerpColor(TimeOfDayPalette.lerpColor(0xFF22EEFF.toInt(), aqPal.lampGlow, sunBoost * 0.5f), aqPal.fogColor, fog * 0.55f) or (0xFF shl 24)
+                val cardinalRed = TimeOfDayPalette.lerpColor(0xFFEE2E3C.toInt(), aqPal.fogColor, fog * 0.75f) or (0xFF shl 24)
+                val silverBack = TimeOfDayPalette.lerpColor(0xFF9AC4D0.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+                val finCol = withAlpha(TimeOfDayPalette.lerpColor(0xFFDFF6FF.toInt(), aqPal.fogColor, fog), 148)
 
-        shapePath.reset()
-        shapePath.moveTo(-8.8f * sc, 0f)
-        shapePath.lineTo(-15.5f * sc, -4.8f * sc + wag)
-        shapePath.lineTo(-12.2f * sc, wag * 0.35f)
-        shapePath.lineTo(-15.5f * sc, 4.8f * sc + wag)
-        shapePath.close()
-        canvas.drawPath(shapePath, fillPaint)
-        canvas.drawPath(shapePath, strokePaint)
+                fillPaint.color = finCol
+                strokePaint.color = withAlpha(aqPal.contour, 120)
+                strokePaint.strokeWidth = 0.68f
+                shapePath.reset()
+                shapePath.moveTo(0.8f * sc, -3.2f * sc)
+                shapePath.quadTo(-2.0f * sc, -8.2f * sc, -5.0f * sc, -2.6f * sc)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
 
-        // Sleek diamond-teardrop body (shimmering copper back + warm ivory belly)
-        bodyPath.reset()
-        bodyPath.moveTo(10.5f * sc, 0f)
-        bodyPath.quadTo(2.5f * sc, -5.6f * sc, -9.2f * sc, -1.2f * sc)
-        bodyPath.lineTo(-9.2f * sc, 1.4f * sc)
-        bodyPath.quadTo(2.0f * sc, 5.4f * sc, 10.5f * sc, 0f)
-        bodyPath.close()
-        fillPaint.color = copperCol
-        canvas.drawPath(bodyPath, fillPaint)
+                shapePath.reset()
+                shapePath.moveTo(-9.2f * sc, bodyFlex)
+                shapePath.lineTo(-15.8f * sc, -4.4f * sc + wag)
+                shapePath.lineTo(-12.4f * sc, wag * 0.35f)
+                shapePath.lineTo(-15.8f * sc, 4.4f * sc + wag)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+                canvas.drawPath(shapePath, strokePaint)
 
-        // Pale iridescent belly sheen
-        fillPaint.color = withAlpha(silverBelly, 185)
-        canvas.drawOval(-2.0f * sc, 0.2f * sc, 7.2f * sc, 3.8f * sc, fillPaint)
+                // Sleek Cardinal Tetra torpedo silhouette
+                bodyPath.reset()
+                bodyPath.moveTo(10.8f * sc, 0f)
+                bodyPath.quadTo(2.0f * sc, -4.4f * sc, -9.6f * sc, -1.0f * sc + bodyFlex)
+                bodyPath.lineTo(-9.6f * sc, 1.2f * sc + bodyFlex)
+                bodyPath.quadTo(2.0f * sc, 4.4f * sc, 10.8f * sc, 0f)
+                bodyPath.close()
+                fillPaint.color = silverBack
+                canvas.drawPath(bodyPath, fillPaint)
 
-        // Iconic Velvet-Black Harlequin "Porkchop" Triangular Rear Patch!
-        detailPath.reset()
-        detailPath.moveTo(0.8f * sc, -2.2f * sc)
-        detailPath.lineTo(-9.0f * sc, -0.4f * sc)
-        detailPath.lineTo(-9.0f * sc, 0.8f * sc)
-        detailPath.lineTo(-0.8f * sc, 2.5f * sc)
-        detailPath.quadTo(2.2f * sc, 0.4f * sc, 0.8f * sc, -2.2f * sc)
-        detailPath.close()
-        fillPaint.color = wedgeCol
-        canvas.drawPath(detailPath, fillPaint)
+                // Blazing full-length Ruby-Crimson lower half
+                detailPath.reset()
+                detailPath.moveTo(6.5f * sc, 0.2f * sc)
+                detailPath.lineTo(-9.4f * sc, 0.2f * sc + bodyFlex)
+                detailPath.lineTo(-9.4f * sc, 1.2f * sc + bodyFlex)
+                detailPath.quadTo(1.5f * sc, 4.2f * sc, 6.5f * sc, 0.2f * sc)
+                detailPath.close()
+                fillPaint.color = cardinalRed
+                canvas.drawPath(detailPath, fillPaint)
 
-        strokePaint.color = aqPal.contour
-        strokePaint.strokeWidth = 0.78f
-        canvas.drawPath(bodyPath, strokePaint)
+                // Iconic glowing electric-cyan neon dorsal stripe!
+                strokePaint.color = neonCyan
+                strokePaint.strokeWidth = (2.2f * sc).coerceIn(1.4f, 4.2f)
+                canvas.drawLine(8.2f * sc, -0.6f * sc, -8.2f * sc, -0.4f * sc + bodyFlex, strokePaint)
 
-        // Crisp dark eye with silver iris rim
-        fillPaint.color = 0xFFEAE2D4.toInt()
-        canvas.drawCircle(6.2f * sc, -1.0f * sc, 1.6f * sc, fillPaint)
-        fillPaint.color = 0xFF0E1014.toInt()
-        canvas.drawCircle(6.4f * sc, -1.0f * sc, 0.95f * sc, fillPaint)
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.72f
+                canvas.drawPath(bodyPath, strokePaint)
+
+                fillPaint.color = neonCyan
+                canvas.drawCircle(6.6f * sc, -0.8f * sc, 1.45f * sc, fillPaint)
+                fillPaint.color = 0xFF0A1016.toInt()
+                canvas.drawCircle(6.8f * sc, -0.8f * sc, 0.85f * sc, fillPaint)
+            }
+            ShoalSpecies.CELESTIAL_PEARL_DANIO -> {
+                // "Galaxy Rasbora": Deep slate-sapphire body dusted with pearlescent gold stars + coral-striped fins!
+                val navyBody = TimeOfDayPalette.lerpColor(TimeOfDayPalette.lerpColor(0xFF2E4968.toInt(), aqPal.lampGlow, sunBoost * 0.4f), aqPal.fogColor, fog) or (0xFF shl 24)
+                val pearlGold = TimeOfDayPalette.lerpColor(0xFFFFE6A0.toInt(), aqPal.fogColor, fog * 0.5f) or (0xFF shl 24)
+                val coralFin = TimeOfDayPalette.lerpColor(0xFFEF5B44.toInt(), aqPal.fogColor, fog * 0.7f) or (0xFF shl 24)
+
+                // Vivid coral-crimson dorsal, anal & forked caudal fins with dark racing bars!
+                fillPaint.color = withAlpha(coralFin, 215)
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.72f
+                shapePath.reset()
+                shapePath.moveTo(0.6f * sc, -3.6f * sc)
+                shapePath.quadTo(-2.4f * sc, -9.2f * sc, -5.8f * sc, -2.8f * sc)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+                canvas.drawPath(shapePath, strokePaint)
+
+                shapePath.reset()
+                shapePath.moveTo(-8.8f * sc, bodyFlex)
+                shapePath.lineTo(-15.2f * sc, -4.8f * sc + wag)
+                shapePath.lineTo(-11.8f * sc, wag * 0.35f)
+                shapePath.lineTo(-15.2f * sc, 4.8f * sc + wag)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+                canvas.drawPath(shapePath, strokePaint)
+
+                // Plump streamlined sapphire body
+                bodyPath.reset()
+                bodyPath.moveTo(10.0f * sc, 0f)
+                bodyPath.quadTo(2.0f * sc, -5.2f * sc, -9.0f * sc, -1.2f * sc + bodyFlex)
+                bodyPath.lineTo(-9.0f * sc, 1.4f * sc + bodyFlex)
+                bodyPath.quadTo(2.0f * sc, 5.0f * sc, 10.0f * sc, 0f)
+                bodyPath.close()
+                fillPaint.color = navyBody
+                canvas.drawPath(bodyPath, fillPaint)
+
+                // Warm rose-orange throat & belly blush
+                fillPaint.color = withAlpha(coralFin, 165)
+                canvas.drawOval(0.5f * sc, 1.0f * sc, 7.6f * sc, 4.0f * sc, fillPaint)
+
+                // Shimmering Constellation of Pearlescent Gold Galaxy Dots!
+                fillPaint.color = pearlGold
+                canvas.drawCircle(2.2f * sc, -1.6f * sc, 0.85f * sc, fillPaint)
+                canvas.drawCircle(-1.0f * sc, -0.4f * sc, 0.85f * sc, fillPaint)
+                canvas.drawCircle(-4.2f * sc, -1.2f * sc + bodyFlex * 0.5f, 0.80f * sc, fillPaint)
+                canvas.drawCircle(-2.6f * sc, 1.4f * sc, 0.78f * sc, fillPaint)
+                canvas.drawCircle(-6.2f * sc, 0.4f * sc + bodyFlex * 0.7f, 0.75f * sc, fillPaint)
+
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.78f
+                canvas.drawPath(bodyPath, strokePaint)
+
+                fillPaint.color = pearlGold
+                canvas.drawCircle(6.2f * sc, -0.9f * sc, 1.55f * sc, fillPaint)
+                fillPaint.color = 0xFF0E1014.toInt()
+                canvas.drawCircle(6.4f * sc, -0.9f * sc, 0.90f * sc, fillPaint)
+            }
+            ShoalSpecies.HARLEQUIN_RASBORA -> {
+                val copperLit = TimeOfDayPalette.lerpColor(0xFFEA8A54.toInt(), aqPal.lampGlow, sunBoost)
+                val copperCol = TimeOfDayPalette.lerpColor(copperLit, aqPal.fogColor, fog) or (0xFF shl 24)
+                val silverBelly = TimeOfDayPalette.lerpColor(0xFFF6DEC8.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+                val wedgeCol = TimeOfDayPalette.lerpColor(0xFF1D1D24.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+                val finCol = withAlpha(TimeOfDayPalette.lerpColor(0xFFFFA86C.toInt(), aqPal.fogColor, fog), 178)
+
+                fillPaint.color = finCol
+                strokePaint.color = withAlpha(aqPal.contour, 150)
+                strokePaint.strokeWidth = 0.72f
+                shapePath.reset()
+                shapePath.moveTo(1.2f * sc, -4.0f * sc)
+                shapePath.quadTo(-1.8f * sc, -9.8f * sc, -5.2f * sc, -3.2f * sc)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+
+                shapePath.reset()
+                shapePath.moveTo(-8.8f * sc, bodyFlex)
+                shapePath.lineTo(-15.5f * sc, -4.8f * sc + wag)
+                shapePath.lineTo(-12.2f * sc, wag * 0.35f)
+                shapePath.lineTo(-15.5f * sc, 4.8f * sc + wag)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+                canvas.drawPath(shapePath, strokePaint)
+
+                bodyPath.reset()
+                bodyPath.moveTo(10.5f * sc, 0f)
+                bodyPath.quadTo(2.5f * sc, -5.6f * sc, -9.2f * sc, -1.2f * sc + bodyFlex)
+                bodyPath.lineTo(-9.2f * sc, 1.4f * sc + bodyFlex)
+                bodyPath.quadTo(2.0f * sc, 5.4f * sc, 10.5f * sc, 0f)
+                bodyPath.close()
+                fillPaint.color = copperCol
+                canvas.drawPath(bodyPath, fillPaint)
+
+                fillPaint.color = withAlpha(silverBelly, 185)
+                canvas.drawOval(-2.0f * sc, 0.2f * sc, 7.2f * sc, 3.8f * sc, fillPaint)
+
+                detailPath.reset()
+                detailPath.moveTo(0.8f * sc, -2.2f * sc)
+                detailPath.lineTo(-9.0f * sc, -0.4f * sc + bodyFlex)
+                detailPath.lineTo(-9.0f * sc, 0.8f * sc + bodyFlex)
+                detailPath.lineTo(-0.8f * sc, 2.5f * sc)
+                detailPath.quadTo(2.2f * sc, 0.4f * sc, 0.8f * sc, -2.2f * sc)
+                detailPath.close()
+                fillPaint.color = wedgeCol
+                canvas.drawPath(detailPath, fillPaint)
+
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.78f
+                canvas.drawPath(bodyPath, strokePaint)
+
+                fillPaint.color = 0xFFEAE2D4.toInt()
+                canvas.drawCircle(6.2f * sc, -1.0f * sc, 1.6f * sc, fillPaint)
+                fillPaint.color = 0xFF0E1014.toInt()
+                canvas.drawCircle(6.4f * sc, -1.0f * sc, 0.95f * sc, fillPaint)
+            }
+        }
         canvas.restore()
     }
 
     /**
-     * Ethereal Glass Catfish (Kryptopterus vitreolus):
-     * Translucent crystalline glass body revealing shimmering internal spine, pearlescent head,
-     * twin sweeping forward whiskers & continuously undulating translucent ventral ribbon fin!
+     * Free-Swimming Gliding Pair Renderer:
+     * - GLASS_CATFISH: Translucent crystalline body, internal spine & ribs, rippling ventral ribbon fin, twin whiskers
+     * - HONEY_GOURAMI: Warm golden-apricot labyrinth fish with turquoise dorsal sheen & graceful twin feeler-threads!
      */
     private fun drawGlassCatfish(canvas: Canvas, g: GlassCatfish) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
@@ -3579,16 +3840,93 @@ class AquariumBiotopeEngine {
         val gy = waterY + g.normY * waterSpan
         val sc = (tankW * 0.0025f).coerceIn(0.85f, 2.5f) * perspScale(g.zDepth)
         val fog = depthFog(g.zDepth)
-        val glassFill = withAlpha(TimeOfDayPalette.lerpColor(0xFFD8F6FF.toInt(), aqPal.fogColor, fog * 0.4f), if (aqPal.isAmoled) 52 else 64)
-        val glassRim = withAlpha(TimeOfDayPalette.lerpColor(0xFFE8FAFF.toInt(), aqPal.fogColor, fog * 0.3f), if (aqPal.isAmoled) 155 else 175)
-        val pearlHead = withAlpha(TimeOfDayPalette.lerpColor(0xFFE6EDF2.toInt(), aqPal.fogColor, fog * 0.4f), 195)
         val wag = sin(g.phase) * 2.0f * sc
+        val facingRight = g.smoothFacing >= 0f
 
         canvas.save()
         canvas.translate(gx, gy)
-        // Faces gently left into the upper-left lily-pipe outflow current with subtle upward tilt!
-        canvas.scale(-1f, 1f)
-        canvas.rotate(-6f + sin(g.phase * 0.35f) * 2.5f)
+        if (!facingRight) canvas.scale(-1f, 1f)
+        canvas.rotate(g.smoothPitch + sin(g.phase * 0.35f) * 2.0f)
+
+        if (activePairSpecies == PairSpecies.HONEY_GOURAMI) {
+            // Golden Honey Gourami (Trichogaster chuna) with graceful trailing tactile ventral feelers!
+            val sunBoost = if (isInLightShaft(gx)) (if (aqPal.isNight) 0.14f else 0.25f) else 0f
+            val honeyCol = TimeOfDayPalette.lerpColor(TimeOfDayPalette.lerpColor(0xFFF2AE3C.toInt(), aqPal.lampGlow, sunBoost), aqPal.fogColor, fog) or (0xFF shl 24)
+            val apricotHi = TimeOfDayPalette.lerpColor(0xFFFFE08A.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+            val finEdge = withAlpha(TimeOfDayPalette.lerpColor(0xFFFFC966.toInt(), aqPal.fogColor, fog), 192)
+            val dorsalSheen = withAlpha(TimeOfDayPalette.lerpColor(0xFF7BE8E2.toInt(), aqPal.fogColor, fog), 175)
+
+            // Long flowing Honey Gourami dorsal & rounded anal fins
+            fillPaint.color = finEdge
+            strokePaint.color = aqPal.contour
+            strokePaint.strokeWidth = 0.82f
+            shapePath.reset()
+            shapePath.moveTo(1.5f * sc, -6.2f * sc)
+            shapePath.quadTo(-4.5f * sc, -13.2f * sc, -12.2f * sc, -5.5f * sc)
+            shapePath.lineTo(-9.5f * sc, -3.2f * sc)
+            shapePath.close()
+            canvas.drawPath(shapePath, fillPaint)
+            strokePaint.color = dorsalSheen
+            canvas.drawPath(shapePath, strokePaint)
+
+            shapePath.reset()
+            shapePath.moveTo(2.0f * sc, 5.4f * sc)
+            shapePath.quadTo(-4.5f * sc, 11.8f * sc, -12.0f * sc, 4.8f * sc)
+            shapePath.lineTo(-9.5f * sc, 2.5f * sc)
+            shapePath.close()
+            fillPaint.color = finEdge
+            canvas.drawPath(shapePath, fillPaint)
+
+            // Soft rounded caudal fan
+            shapePath.reset()
+            shapePath.moveTo(-10.2f * sc, -2.0f * sc)
+            shapePath.quadTo(-18.2f * sc, -5.8f * sc + wag, -18.6f * sc, wag * 0.5f)
+            shapePath.quadTo(-18.2f * sc, 5.8f * sc + wag, -10.2f * sc, 2.0f * sc)
+            shapePath.close()
+            canvas.drawPath(shapePath, fillPaint)
+            strokePaint.color = aqPal.contour
+            canvas.drawPath(shapePath, strokePaint)
+
+            // Plump oval golden-honey body
+            bodyPath.reset()
+            bodyPath.moveTo(11.8f * sc, 0.2f * sc)
+            bodyPath.cubicTo(7.5f * sc, -7.8f * sc, -3.5f * sc, -8.0f * sc, -10.8f * sc, -2.0f * sc)
+            bodyPath.lineTo(-10.8f * sc, 2.2f * sc)
+            bodyPath.cubicTo(-3.5f * sc, 7.8f * sc, 7.5f * sc, 7.6f * sc, 11.8f * sc, 0.2f * sc)
+            bodyPath.close()
+            fillPaint.color = honeyCol
+            canvas.drawPath(bodyPath, fillPaint)
+            fillPaint.color = withAlpha(apricotHi, 185)
+            canvas.drawOval(-4.0f * sc, -5.4f * sc, 6.5f * sc, -1.2f * sc, fillPaint)
+            canvas.drawPath(bodyPath, strokePaint)
+
+            // Iconic sweeping twin Gourami tactile feeler threads sensing forward/down!
+            val feelWave = sin(g.phase * 0.85f) * 2.6f * sc
+            strokePaint.color = apricotHi
+            strokePaint.strokeWidth = 0.95f
+            detailPath.reset()
+            detailPath.moveTo(3.5f * sc, 5.0f * sc)
+            detailPath.quadTo(8.5f * sc, 10.5f * sc, 12.2f * sc + feelWave * 0.5f, 13.8f * sc + feelWave)
+            canvas.drawPath(detailPath, strokePaint)
+            detailPath.reset()
+            detailPath.moveTo(2.2f * sc, 5.2f * sc)
+            detailPath.quadTo(-2.5f * sc, 11.5f * sc, -7.5f * sc, 12.5f * sc - feelWave * 0.6f)
+            canvas.drawPath(detailPath, strokePaint)
+
+            // Bright dark eye with golden rim
+            fillPaint.color = apricotHi
+            canvas.drawCircle(7.0f * sc, -1.2f * sc, 1.85f * sc, fillPaint)
+            fillPaint.color = 0xFF101216.toInt()
+            canvas.drawCircle(7.2f * sc, -1.2f * sc, 1.15f * sc, fillPaint)
+            fillPaint.color = 0xEEFFFFFF.toInt()
+            canvas.drawCircle(7.5f * sc, -1.5f * sc, 0.38f * sc, fillPaint)
+            canvas.restore()
+            return
+        }
+
+        val glassFill = withAlpha(TimeOfDayPalette.lerpColor(0xFFD8F6FF.toInt(), aqPal.fogColor, fog * 0.4f), if (aqPal.isAmoled) 52 else 64)
+        val glassRim = withAlpha(TimeOfDayPalette.lerpColor(0xFFE8FAFF.toInt(), aqPal.fogColor, fog * 0.3f), if (aqPal.isAmoled) 155 else 175)
+        val pearlHead = withAlpha(TimeOfDayPalette.lerpColor(0xFFE6EDF2.toInt(), aqPal.fogColor, fog * 0.4f), 195)
 
         // Continuously Rippling Translucent Underside Anal-Fin Ribbon!
         veilPath.reset()
