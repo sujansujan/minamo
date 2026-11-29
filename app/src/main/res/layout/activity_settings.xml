@@ -1392,7 +1392,7 @@
                     style="@style/AsciiText.Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="MINAMO v2.17.0"
+                    android:text="MINAMO v2.18.0"
                     android:textColor="@color/ascii_accent2" />
 
                 <TextView
@@ -1469,11 +1469,11 @@ charging ........ lantern / lamp LED breathes" />
                     android:layout_height="wrap_content"
                     android:text="betta varieties . halfmoon · lace crowntail · dumbo · plakat
 betta territory . flares gill-beard &amp; chases intruders!
-rotating shoals . harlequin rasboras · cardinal tetras · galaxy danios
-gliding pairs ... free-swimming glass catfish · golden honey gouramis
-bottom loach .... banded kuhli loach weaving under spiderwood
-tank cleaners ... front/back glass oto &amp; pleco · panda cory
-tank critters ... segmented cherry shrimp · glass snail
+rotating shoals . rasboras · cardinals · galaxy danios · rummy-nose
+gliding pairs ... glass catfish · golden honey gouramis
+glass grazers ... bristlenose pleco · hillstream butterfly loach · otos
+designer shrimp . red cherry · blue dream · crystal red bee
+bottom crew ..... banded kuhli loach · panda corys · glass snail
 curious cat ..... watches calmly or dips paw (fish escape!)
 humpback whale .. deep visitor · blowhole spout
 orca whale ...... tall fin · theme-matched blaze

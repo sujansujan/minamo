@@ -163,12 +163,24 @@ class AquariumBiotopeEngine {
     private enum class ShoalSpecies(val displayName: String) {
         HARLEQUIN_RASBORA("harlequin rasboras"),
         CARDINAL_TETRA("cardinal tetras"),
-        CELESTIAL_PEARL_DANIO("galaxy danios")
+        CELESTIAL_PEARL_DANIO("galaxy danios"),
+        RUMMY_NOSE_TETRA("rummy-nose tetras")
     }
 
     private enum class PairSpecies(val displayName: String) {
         GLASS_CATFISH("glass catfish"),
         HONEY_GOURAMI("honey gouramis")
+    }
+
+    private enum class CleanerStarSpecies(val displayName: String) {
+        BRISTLENOSE_PLECO("pleco"),
+        HILLSTREAM_LOACH("hillstream loach")
+    }
+
+    private enum class ShrimpMorph(val displayName: String) {
+        RED_CHERRY("cherry shrimp"),
+        BLUE_DREAM("blue dream shrimp"),
+        CRYSTAL_RED_BEE("crystal bee shrimp")
     }
 
     private class HarlequinRasbora(
@@ -371,9 +383,11 @@ class AquariumBiotopeEngine {
         CherryShrimp(4, 0.0f, 0.78f, -1f, phase = 4.9f)  // Background moss (smaller & depth-hazed!)
     )
 
-    // Unique Rotating Community Tankmates (Spacious 4-fish shoal + 2 free-swimming pair fish — never crowded!)
+    // Unique Rotating Community Tankmates (Spacious 4-fish shoal + 2 gliding pair fish + rotating star cleaner & designer shrimps!)
     private var activeShoalSpecies = ShoalSpecies.HARLEQUIN_RASBORA
     private var activePairSpecies = PairSpecies.GLASS_CATFISH
+    private var activeCleanerStar = CleanerStarSpecies.BRISTLENOSE_PLECO
+    private var activeShrimpMorph = ShrimpMorph.RED_CHERRY
     private val rasboras = Array(4) { HarlequinRasbora() }
     private var rasboraGoalX = 0.36f
     private var rasboraGoalY = 0.30f
@@ -391,7 +405,7 @@ class AquariumBiotopeEngine {
     private val kuhli = KuhliLoach()
 
     val activeCommunitySummary: String
-        get() = "bettas · " + activeShoalSpecies.displayName + " · " + activePairSpecies.displayName + " · kuhli"
+        get() = "bettas · " + activeShoalSpecies.displayName + " · " + activePairSpecies.displayName + " · " + activeCleanerStar.displayName
 
     // Reactive Spring-Damped Plant Sway (passing fish physically part the foreground Vallisneria!)
     private var leftPlantBend = 0f
@@ -566,12 +580,16 @@ class AquariumBiotopeEngine {
             bettas[i].finTip = m[4]
             bettas[i].spotCol = m[5]
         }
-        // Rotate community shoal & pair species cleanly on shuffle/unlock so you see more fish without crowding!
+        // Rotate community shoal, pair, star cleaner & designer shrimp morphs cleanly without crowding!
         val shoalEntries = ShoalSpecies.entries
         val nextShoalIdx = (activeShoalSpecies.ordinal + 1 + r.nextInt(shoalEntries.size - 1)) % shoalEntries.size
         activeShoalSpecies = shoalEntries[nextShoalIdx]
         val pairEntries = PairSpecies.entries
         activePairSpecies = pairEntries[(activePairSpecies.ordinal + 1) % pairEntries.size]
+        val cleanerEntries = CleanerStarSpecies.entries
+        activeCleanerStar = cleanerEntries[(activeCleanerStar.ordinal + 1) % cleanerEntries.size]
+        val shrimpEntries = ShrimpMorph.entries
+        activeShrimpMorph = shrimpEntries[(activeShrimpMorph.ordinal + 1) % shrimpEntries.size]
     }
 
     fun onTouch(screenX: Float, screenY: Float) {
@@ -1155,8 +1173,14 @@ class AquariumBiotopeEngine {
             val b = bubbles[i]
             if (!b.active) continue
             b.y -= b.vy * dt
-            b.x += sin(simTime * 2.9f + b.phase) * (tankW * 0.015f) * dt
-            if (b.y <= waterY + 2f) {
+            // True circular ADA lily-pipe flow: fine CO2 mist from corner diffuser sweeps rightward across upper water!
+            val heightFrac = ((sandY - b.y) / waterSpanY).coerceIn(0f, 1f)
+            val lilyCurrentX = if (b.kind == 0) {
+                val upperBand = ((heightFrac - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                upperBand * upperBand * (tankW * 0.095f) * (1f - ((b.x - tankX) / tankW).coerceIn(0f, 0.85f))
+            } else 0f
+            b.x += (sin(simTime * 2.9f + b.phase) * (tankW * 0.015f) + lilyCurrentX) * dt
+            if (b.y <= waterY + 2f || b.x >= tankX + tankW * 0.94f) {
                 if (b.kind == 0) {
                     b.x = tankX + tankW * 0.125f + (rand.nextFloat() - 0.5f) * (tankW * 0.014f)
                     b.y = sandY - tankH * 0.056f
@@ -1733,12 +1757,13 @@ class AquariumBiotopeEngine {
                 }
             }
 
-            // Combine Goal + Cohesion + Alignment + Separation
+            // Combine Goal + Cohesion + Alignment + Separation (Rummy-Nose Tetras school in razor-tight formation!)
             val gdx = goalPxX - r.x; val gdy = goalPxY - r.y; val gdz = goalZ - r.z
             val goalWeight = if (rasboraPellet != null) 1.35f else 0.55f
-            val steerX = gdx * goalWeight + (cx - r.x) * 0.95f + (avx - r.vx) * 1.15f + sx
-            val steerY = gdy * goalWeight + (cy - r.y) * 0.95f + (avy - r.vy) * 1.15f + sy
-            val steerZ = gdz * 0.65f + (cz - r.z) * 0.90f + (avz - r.vz) * 1.05f + sz
+            val tightSchool = if (activeShoalSpecies == ShoalSpecies.RUMMY_NOSE_TETRA) 1.42f else 1.0f
+            val steerX = gdx * goalWeight + (cx - r.x) * (0.95f * tightSchool) + (avx - r.vx) * (1.15f * tightSchool) + sx
+            val steerY = gdy * goalWeight + (cy - r.y) * (0.95f * tightSchool) + (avy - r.vy) * (1.15f * tightSchool) + sy
+            val steerZ = gdz * 0.65f + (cz - r.z) * (0.90f * tightSchool) + (avz - r.vz) * (1.05f * tightSchool) + sz
 
             val blend = (dt * (if (r.dartTimer > 0f || rasboraPellet != null) 4.2f else 2.2f)).coerceAtMost(1f)
             r.vx += steerX * blend
@@ -2015,7 +2040,7 @@ class AquariumBiotopeEngine {
                     if (pleco.woodT >= maxT || pleco.woodT <= minT) {
                         pleco.woodDir = -pleco.woodDir
                         pleco.pauseTimer = 4.2f + rand.nextFloat() * 3.8f
-                    } else if (!aqPal.isDaylight && rand.nextFloat() < dt * 0.045f) {
+                    } else if ((!aqPal.isDaylight || activeCleanerStar == CleanerStarSpecies.HILLSTREAM_LOACH) && rand.nextFloat() < dt * 0.065f) {
                         // Venture onto Front Glass or Back Glass to graze algae!
                         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
                         pleco.startX = ((evalWoodMainX(pleco.woodT) - tankX) / tankW).coerceIn(0.1f, 0.9f)
@@ -3277,7 +3302,10 @@ class AquariumBiotopeEngine {
         detailPath.reset()
         detailPath.moveTo(topEdgeX[1], topEdgeY[1])
         for (i in 2..6) detailPath.lineTo(topEdgeX[i], topEdgeY[i])
-        strokePaint.color = withAlpha(bodyHiCol, 195)
+        // Subtle twilight/night moonlight LED iridescence shimmer along the Betta's metallic dorsal scales!
+        val moonGlint = if (aqPal.isNight || aqPal.isAmoled) (0.5f + 0.5f * sin(simTime * 2.2f + b.swimPhase * 0.4f)) else 0f
+        val hiColor = if (moonGlint > 0f) TimeOfDayPalette.lerpColor(bodyHiCol, aqPal.lampGlow, moonGlint * 0.42f) else bodyHiCol
+        strokePaint.color = withAlpha(hiColor, if (moonGlint > 0f) 225 else 195)
         strokePaint.strokeWidth = (unitLen * 0.072f).coerceIn(1.5f, 4.0f)
         canvas.drawPath(detailPath, strokePaint)
 
@@ -3698,7 +3726,12 @@ class AquariumBiotopeEngine {
                 fillPaint.color = cardinalRed
                 canvas.drawPath(detailPath, fillPaint)
 
-                // Iconic glowing electric-cyan neon dorsal stripe!
+                // Iconic glowing electric-cyan neon dorsal stripe (+ delicate moonlight iridescence glow at night!)
+                if (aqPal.isNight || aqPal.isAmoled) {
+                    strokePaint.color = withAlpha(neonCyan, 72)
+                    strokePaint.strokeWidth = (5.0f * sc).coerceIn(3.0f, 8.0f)
+                    canvas.drawLine(8.2f * sc, -0.6f * sc, -8.2f * sc, -0.4f * sc + bodyFlex, strokePaint)
+                }
                 strokePaint.color = neonCyan
                 strokePaint.strokeWidth = (2.2f * sc).coerceIn(1.4f, 4.2f)
                 canvas.drawLine(8.2f * sc, -0.6f * sc, -8.2f * sc, -0.4f * sc + bodyFlex, strokePaint)
@@ -3768,6 +3801,71 @@ class AquariumBiotopeEngine {
                 canvas.drawCircle(6.2f * sc, -0.9f * sc, 1.55f * sc, fillPaint)
                 fillPaint.color = 0xFF0E1014.toInt()
                 canvas.drawCircle(6.4f * sc, -0.9f * sc, 0.90f * sc, fillPaint)
+            }
+            ShoalSpecies.RUMMY_NOSE_TETRA -> {
+                // Iconic Rummy-Nose Tetra: translucent silver torpedo + glowing ruby-crimson nose + checkered black & white tail!
+                val silverBody = withAlpha(TimeOfDayPalette.lerpColor(TimeOfDayPalette.lerpColor(0xFFDCEAEF.toInt(), aqPal.lampGlow, sunBoost * 0.45f), aqPal.fogColor, fog), 215)
+                val rubyNose = TimeOfDayPalette.lerpColor(0xFFEE2C34.toInt(), aqPal.fogColor, fog * 0.55f) or (0xFF shl 24)
+                val tailWhite = TimeOfDayPalette.lerpColor(0xFFF6F9FC.toInt(), aqPal.fogColor, fog * 0.5f) or (0xFF shl 24)
+                val tailInk = TimeOfDayPalette.lerpColor(0xFF151820.toInt(), aqPal.fogColor, fog * 0.5f) or (0xFF shl 24)
+
+                // Translucent dorsal fin
+                fillPaint.color = withAlpha(tailWhite, 145)
+                strokePaint.color = withAlpha(aqPal.contour, 125)
+                strokePaint.strokeWidth = 0.68f
+                shapePath.reset()
+                shapePath.moveTo(0.8f * sc, -3.5f * sc)
+                shapePath.quadTo(-2.0f * sc, -8.5f * sc, -5.0f * sc, -2.8f * sc)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+
+                // Bold Black-and-White Checkered Zebra Forked Tail!
+                shapePath.reset()
+                shapePath.moveTo(-9.0f * sc, bodyFlex)
+                shapePath.lineTo(-16.2f * sc, -5.0f * sc + wag)
+                shapePath.lineTo(-12.6f * sc, wag * 0.35f)
+                shapePath.lineTo(-16.2f * sc, 5.0f * sc + wag)
+                shapePath.close()
+                fillPaint.color = tailWhite
+                canvas.drawPath(shapePath, fillPaint)
+                strokePaint.color = tailInk
+                strokePaint.strokeWidth = (1.35f * sc).coerceIn(1.0f, 2.6f)
+                // 3 crisp jet-black horizontal checkered stripes across tail lobes!
+                canvas.drawLine(-9.8f * sc, bodyFlex, -13.2f * sc, wag * 0.35f, strokePaint)
+                canvas.drawLine(-11.4f * sc, -1.9f * sc + bodyFlex * 0.5f, -15.6f * sc, -3.8f * sc + wag * 0.85f, strokePaint)
+                canvas.drawLine(-11.4f * sc, 1.9f * sc + bodyFlex * 0.5f, -15.6f * sc, 3.8f * sc + wag * 0.85f, strokePaint)
+                strokePaint.color = withAlpha(aqPal.contour, 140)
+                strokePaint.strokeWidth = 0.7f
+                canvas.drawPath(shapePath, strokePaint)
+
+                // Sleek translucent pearl-silver body
+                bodyPath.reset()
+                bodyPath.moveTo(10.6f * sc, 0f)
+                bodyPath.quadTo(2.2f * sc, -4.6f * sc, -9.2f * sc, -1.1f * sc + bodyFlex)
+                bodyPath.lineTo(-9.2f * sc, 1.3f * sc + bodyFlex)
+                bodyPath.quadTo(2.2f * sc, 4.6f * sc, 10.6f * sc, 0f)
+                bodyPath.close()
+                fillPaint.color = silverBody
+                canvas.drawPath(bodyPath, fillPaint)
+
+                // Glowing Ruby-Red Nose & Head Mask!
+                detailPath.reset()
+                detailPath.moveTo(10.6f * sc, 0f)
+                detailPath.quadTo(7.4f * sc, -3.4f * sc, 4.6f * sc, -3.3f * sc)
+                detailPath.lineTo(4.6f * sc, 3.2f * sc)
+                detailPath.quadTo(7.4f * sc, 3.3f * sc, 10.6f * sc, 0f)
+                detailPath.close()
+                fillPaint.color = rubyNose
+                canvas.drawPath(detailPath, fillPaint)
+
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.72f
+                canvas.drawPath(bodyPath, strokePaint)
+
+                fillPaint.color = 0xFFFFD8D0.toInt()
+                canvas.drawCircle(7.0f * sc, -0.8f * sc, 1.45f * sc, fillPaint)
+                fillPaint.color = 0xFF0E1014.toInt()
+                canvas.drawCircle(7.2f * sc, -0.8f * sc, 0.85f * sc, fillPaint)
             }
             ShoalSpecies.HARLEQUIN_RASBORA -> {
                 val copperLit = TimeOfDayPalette.lerpColor(0xFFEA8A54.toInt(), aqPal.lampGlow, sunBoost)
@@ -4248,6 +4346,11 @@ class AquariumBiotopeEngine {
         }
         val sc = (tankW * 0.0028f).coerceIn(0.95f, 2.8f) * perspScale(pleco.zDepth)
         val fog = depthFog(pleco.zDepth) + if (pleco.plane == SurfacePlane.WOOD && pleco.woodT < 0.34f) 0.14f else 0f
+
+        if (activeCleanerStar == CleanerStarSpecies.HILLSTREAM_LOACH) {
+            drawHillstreamButterflyLoach(canvas, px, py, sc, fog.coerceAtMost(0.55f))
+            return
+        }
         val armorCol = TimeOfDayPalette.lerpColor(0xFF4F463C.toInt(), aqPal.fogColor, fog.coerceAtMost(0.55f)) or (0xFF shl 24)
         val bellyCol = TimeOfDayPalette.lerpColor(0xFFD2C4A8.toInt(), aqPal.fogColor, fog.coerceAtMost(0.55f)) or (0xFF shl 24)
         val spotCol = TimeOfDayPalette.lerpColor(0xFFC8B894.toInt(), aqPal.fogColor, fog.coerceAtMost(0.55f)) or (0xFF shl 24)
@@ -4422,6 +4525,140 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
+    /**
+     * Reticulated Hillstream "Butterfly" Loach (Sewellia lineolata):
+     * Miniature freshwater stingray with golden-ochre honeycomb/tiger reticulations!
+     * Clings flat to front glass (ventral butterfly disc!), back glass (dorsal patterned disc), or driftwood!
+     */
+    private fun drawHillstreamButterflyLoach(canvas: Canvas, px: Float, py: Float, sc: Float, fog: Float) {
+        val goldDisc = TimeOfDayPalette.lerpColor(0xFFD8AE5A.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        val honeyDark = TimeOfDayPalette.lerpColor(0xFF42301C.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        val ivoryBelly = TimeOfDayPalette.lerpColor(0xFFF2E8D2.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        val rimFin = withAlpha(TimeOfDayPalette.lerpColor(0xFFE8C87A.toInt(), aqPal.fogColor, fog), 195)
+        val wag = sin(pleco.phase * 1.15f) * 2.1f * sc
+        val finRipple = sin(pleco.phase * 1.4f) * 1.3f * sc
+
+        canvas.save()
+        canvas.translate(px, py)
+
+        when (pleco.plane) {
+            SurfacePlane.FRONT_GLASS -> {
+                // FRONT-GLASS VENTRAL BUTTERFLY DISC: Wide rippling rounded stingray suction wings + pale belly + pulsing mouth!
+                canvas.rotate(pleco.angleRad * (180f / PI.toFloat()) + 90f)
+                // Broad rounded fused butterfly pectoral & pelvic suction wings pressed flat to glass!
+                shapePath.reset()
+                shapePath.moveTo(0f, -15.2f * sc)
+                shapePath.cubicTo(-14.5f * sc, -13.5f * sc, -16.8f * sc - finRipple, 0.5f * sc, -11.5f * sc, 7.2f * sc)
+                shapePath.cubicTo(-13.8f * sc + finRipple, 11.5f * sc, -9.2f * sc, 16.0f * sc, -2.4f * sc, 15.2f * sc)
+                shapePath.lineTo(2.4f * sc, 15.2f * sc)
+                shapePath.cubicTo(9.2f * sc, 16.0f * sc, 13.8f * sc - finRipple, 11.5f * sc, 11.5f * sc, 7.2f * sc)
+                shapePath.cubicTo(16.8f * sc + finRipple, 0.5f * sc, 14.5f * sc, -13.5f * sc, 0f, -15.2f * sc)
+                shapePath.close()
+                fillPaint.color = rimFin
+                canvas.drawPath(shapePath, fillPaint)
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.95f
+                canvas.drawPath(shapePath, strokePaint)
+
+                // Striped wagging tail fin
+                detailPath.reset()
+                detailPath.moveTo(-2.2f * sc, 14.8f * sc)
+                detailPath.lineTo(-5.2f * sc + wag, 24.5f * sc)
+                detailPath.quadTo(wag * 0.6f, 22.0f * sc, 5.2f * sc + wag, 24.5f * sc)
+                detailPath.lineTo(2.2f * sc, 14.8f * sc)
+                detailPath.close()
+                fillPaint.color = goldDisc
+                canvas.drawPath(detailPath, fillPaint)
+                canvas.drawPath(detailPath, strokePaint)
+
+                // Pearly-ivory flattened ventral heart-shaped body + tiny pulsing suction mouth + beating gill slits!
+                fillPaint.color = ivoryBelly
+                canvas.drawOval(-7.6f * sc, -12.8f * sc, 7.6f * sc, 12.2f * sc, fillPaint)
+                val pulse = 1.0f + sin(pleco.phase * 2.4f) * 0.13f
+                fillPaint.color = 0xFFDCA898.toInt()
+                canvas.drawOval(-3.6f * sc * pulse, -12.0f * sc, 3.6f * sc * pulse, -8.2f * sc, fillPaint)
+                // Delicate ventral gill slits
+                strokePaint.color = 0x88A07668.toInt()
+                strokePaint.strokeWidth = 0.85f
+                canvas.drawLine(-5.2f * sc, -6.2f * sc, -2.8f * sc, -5.6f * sc, strokePaint)
+                canvas.drawLine(5.2f * sc, -6.2f * sc, 2.8f * sc, -5.6f * sc, strokePaint)
+            }
+            SurfacePlane.BACK_GLASS -> {
+                // DORSAL MINI-STINGRAY VIEW ON BACK GLASS: Golden butterfly disc + dark espresso honeycomb/tiger markings!
+                canvas.rotate(pleco.angleRad * (180f / PI.toFloat()) + 90f)
+                shapePath.reset()
+                shapePath.moveTo(0f, -15.2f * sc)
+                shapePath.cubicTo(-14.5f * sc, -13.5f * sc, -16.8f * sc - finRipple, 0.5f * sc, -11.5f * sc, 7.2f * sc)
+                shapePath.cubicTo(-13.8f * sc + finRipple, 11.5f * sc, -9.2f * sc, 16.0f * sc, -2.4f * sc, 15.2f * sc)
+                shapePath.lineTo(2.4f * sc, 15.2f * sc)
+                shapePath.cubicTo(9.2f * sc, 16.0f * sc, 13.8f * sc - finRipple, 11.5f * sc, 11.5f * sc, 7.2f * sc)
+                shapePath.cubicTo(16.8f * sc + finRipple, 0.5f * sc, 14.5f * sc, -13.5f * sc, 0f, -15.2f * sc)
+                shapePath.close()
+                fillPaint.color = goldDisc
+                canvas.drawPath(shapePath, fillPaint)
+
+                // Tail
+                detailPath.reset()
+                detailPath.moveTo(-2.0f * sc, 14.8f * sc)
+                detailPath.lineTo(-4.8f * sc + wag, 24.0f * sc)
+                detailPath.lineTo(4.8f * sc + wag, 24.0f * sc)
+                detailPath.lineTo(2.0f * sc, 14.8f * sc)
+                detailPath.close()
+                canvas.drawPath(detailPath, fillPaint)
+
+                // Iconic dark espresso honeycomb / tiger-stripe reticulations across the butterfly disc!
+                strokePaint.color = withAlpha(honeyDark, 210)
+                strokePaint.strokeWidth = (1.35f * sc).coerceIn(1.0f, 2.8f)
+                for (row in -2..2) {
+                    val ry = row * 4.4f * sc
+                    val span = (10.5f - abs(row) * 2.2f) * sc
+                    canvas.drawLine(-span, ry, -span * 0.35f, ry + 1.4f * sc, strokePaint)
+                    canvas.drawLine(span * 0.35f, ry + 1.4f * sc, span, ry, strokePaint)
+                }
+                fillPaint.color = honeyDark
+                canvas.drawCircle(-3.4f * sc, -9.5f * sc, 1.15f * sc, fillPaint)
+                canvas.drawCircle(3.4f * sc, -9.5f * sc, 1.15f * sc, fillPaint)
+            }
+            else -> {
+                // DRIFTWOOD OR TRANSIT PROFILE: Low domed golden stingray gliding tightly along spiderwood!
+                val angDeg = if (pleco.plane == SurfacePlane.WOOD) {
+                    evalWoodMainAng(pleco.woodT) * (180f / PI.toFloat())
+                } else {
+                    atan2(pleco.endY - pleco.startY, pleco.endX - pleco.startX) * (180f / PI.toFloat())
+                }
+                canvas.rotate(angDeg)
+                if (pleco.plane == SurfacePlane.WOOD) canvas.scale(pleco.woodDir, 1f)
+                else if (pleco.endX < pleco.startX) canvas.scale(1f, -1f)
+
+                // Low arched golden-spotted butterfly dome + flat hugging pectoral skirt
+                bodyPath.reset()
+                bodyPath.moveTo(15.5f * sc, 2.4f * sc)
+                bodyPath.quadTo(3.5f * sc, -7.8f * sc, -13.5f * sc, -0.5f * sc)
+                bodyPath.lineTo(-22.5f * sc, -4.5f * sc + wag)
+                bodyPath.quadTo(-20.0f * sc, wag * 0.5f, -21.8f * sc, 4.2f * sc + wag)
+                bodyPath.lineTo(-13.2f * sc, 2.8f * sc)
+                bodyPath.quadTo(2.5f * sc, 4.2f * sc, 15.5f * sc, 2.4f * sc)
+                bodyPath.close()
+                fillPaint.color = goldDisc
+                canvas.drawPath(bodyPath, fillPaint)
+                strokePaint.color = aqPal.contour
+                strokePaint.strokeWidth = 0.95f
+                canvas.drawPath(bodyPath, strokePaint)
+
+                // Dark reticulated dorsal bars & eye
+                strokePaint.color = honeyDark
+                strokePaint.strokeWidth = (1.3f * sc).coerceIn(1.0f, 2.4f)
+                for (b in -2..2) {
+                    val bx = b * 4.8f * sc
+                    canvas.drawLine(bx, -3.5f * sc, bx - 1.5f * sc, 2.0f * sc, strokePaint)
+                }
+                fillPaint.color = 0xFF100E0C.toInt()
+                canvas.drawCircle(9.2f * sc, -1.2f * sc, 1.15f * sc, fillPaint)
+            }
+        }
+        canvas.restore()
+    }
+
     private fun drawCorydoras(canvas: Canvas, c: CoryCatfish) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val cx = tankX + c.normX * tankW
@@ -4527,8 +4764,18 @@ class AquariumBiotopeEngine {
 
         val sc = (tankW * 0.0023f).coerceIn(0.80f, 2.4f) * perspScale(s.zDepth)
         val fog = depthFog(s.zDepth)
-        val rubyCol = withAlpha(TimeOfDayPalette.lerpColor(0xFFE83E2E.toInt(), aqPal.fogColor, fog), 235)
-        val rubyHi = withAlpha(TimeOfDayPalette.lerpColor(0xFFFF8C76.toInt(), aqPal.fogColor, fog), 210)
+        val baseHex = when (activeShrimpMorph) {
+            ShrimpMorph.RED_CHERRY -> 0xFFE83E2E.toInt()
+            ShrimpMorph.BLUE_DREAM -> 0xFF1E64D8.toInt()
+            ShrimpMorph.CRYSTAL_RED_BEE -> 0xFFF7F2EC.toInt()
+        }
+        val hiHex = when (activeShrimpMorph) {
+            ShrimpMorph.RED_CHERRY -> 0xFFFF8C76.toInt()
+            ShrimpMorph.BLUE_DREAM -> 0xFF72C6FF.toInt()
+            ShrimpMorph.CRYSTAL_RED_BEE -> 0xFFE6322A.toInt()
+        }
+        val rubyCol = withAlpha(TimeOfDayPalette.lerpColor(baseHex, aqPal.fogColor, fog), 235)
+        val rubyHi = withAlpha(TimeOfDayPalette.lerpColor(hiHex, aqPal.fogColor, fog), 220)
 
         canvas.save()
         canvas.translate(sx, sy)
@@ -4554,13 +4801,21 @@ class AquariumBiotopeEngine {
         fillPaint.color = rubyCol
         canvas.drawPath(bodyPath, fillPaint)
 
-        // Pale dorsal highlight stripe + 4 crisp carapace segment lines!
-        strokePaint.color = rubyHi
-        strokePaint.strokeWidth = 1.0f * sc
-        detailPath.reset()
-        detailPath.moveTo(5.2f * sc, -1.8f * sc)
-        detailPath.quadTo(0.8f * sc, -3.5f * sc, -4.5f * sc, -0.8f * sc)
-        canvas.drawPath(detailPath, strokePaint)
+        // Pale dorsal highlight stripe (or bold candy-cane crimson bands on Crystal Red Bee Shrimps!)
+        if (activeShrimpMorph == ShrimpMorph.CRYSTAL_RED_BEE) {
+            strokePaint.color = rubyHi
+            strokePaint.strokeWidth = (2.1f * sc).coerceIn(1.3f, 4.0f)
+            canvas.drawLine(3.8f * sc, -3.2f * sc, 2.6f * sc, 1.2f * sc, strokePaint)
+            canvas.drawLine(-1.2f * sc, -3.4f * sc, -2.0f * sc, 1.2f * sc, strokePaint)
+            canvas.drawLine(-5.2f * sc, -1.4f * sc, -5.8f * sc, 1.0f * sc, strokePaint)
+        } else {
+            strokePaint.color = rubyHi
+            strokePaint.strokeWidth = 1.0f * sc
+            detailPath.reset()
+            detailPath.moveTo(5.2f * sc, -1.8f * sc)
+            detailPath.quadTo(0.8f * sc, -3.5f * sc, -4.5f * sc, -0.8f * sc)
+            canvas.drawPath(detailPath, strokePaint)
+        }
 
         strokePaint.color = aqPal.contour
         strokePaint.strokeWidth = 0.72f
@@ -4721,6 +4976,19 @@ class AquariumBiotopeEngine {
             strokePaint.color = aqPal.contour
             strokePaint.strokeWidth = 0.85f
             canvas.drawOval(fx - rx, fy - padRy, fx + rx, fy + padRy, strokePaint)
+
+            // Dainty daytime white micro-blossoms perched on top of select floating Frogbit pads!
+            if (aqPal.isDaylight && (i == 1 || i == 4)) {
+                val br = (padRx * 0.22f).coerceIn(2.0f, 5.2f)
+                val by = fy - padRy * 1.15f
+                fillPaint.color = 0xF2FFFDF6.toInt()
+                canvas.drawCircle(fx - br * 0.85f, by, br * 0.62f, fillPaint)
+                canvas.drawCircle(fx + br * 0.85f, by, br * 0.62f, fillPaint)
+                canvas.drawCircle(fx, by - br * 0.72f, br * 0.62f, fillPaint)
+                canvas.drawCircle(fx, by + br * 0.35f, br * 0.56f, fillPaint)
+                fillPaint.color = 0xFFF4C844.toInt()
+                canvas.drawCircle(fx, by - br * 0.12f, br * 0.38f, fillPaint)
+            }
         }
 
         // Dynamic Living Betta Surface Bubble Nest tucked right under the drifting right Frogbit canopy!
