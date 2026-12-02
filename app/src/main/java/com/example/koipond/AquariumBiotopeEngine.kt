@@ -546,6 +546,43 @@ class AquariumBiotopeEngine {
     private var wallHaloBitmap: Bitmap? = null
     private var interiorVignetteBitmap: Bitmap? = null
 
+    // Static Aquascape Layer Caches (rebuilt ONLY on resize/theme change — slashes per-frame CPU & GPU work!)
+    private var cachedStaticW = 0
+    private var cachedStaticH = 0
+    private var cachedStaticPalHash = 0
+    private var staticSubstrateBitmap: Bitmap? = null
+    private var staticMidHardscapeBitmap: Bitmap? = null
+    private var staticForeBotanicalsBitmap: Bitmap? = null
+
+    private fun computeStaticPalHash(): Int {
+        var h = aqPal.soilBack
+        h = h * 31 + aqPal.sandTop
+        h = h * 31 + aqPal.sandBot
+        h = h * 31 + aqPal.stoneDark
+        h = h * 31 + aqPal.woodMid
+        h = h * 31 + aqPal.moss
+        h = h * 31 + aqPal.catappa
+        h = h * 31 + if (aqPal.isAmoled) 1 else 0
+        return h
+    }
+
+    private fun invalidateStaticLayersIfNeeded() {
+        val tw = tankW.roundToInt().coerceAtLeast(64)
+        val th = tankH.roundToInt().coerceAtLeast(64)
+        val ph = computeStaticPalHash()
+        if (cachedStaticW != tw || cachedStaticH != th || cachedStaticPalHash != ph) {
+            cachedStaticW = tw
+            cachedStaticH = th
+            cachedStaticPalHash = ph
+            staticSubstrateBitmap?.let { if (!it.isRecycled) it.recycle() }
+            staticSubstrateBitmap = null
+            staticMidHardscapeBitmap?.let { if (!it.isRecycled) it.recycle() }
+            staticMidHardscapeBitmap = null
+            staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
+            staticForeBotanicalsBitmap = null
+        }
+    }
+
     fun releaseCaches() {
         gradPaint.shader = null
         roomGrad = null
@@ -557,10 +594,19 @@ class AquariumBiotopeEngine {
         cachedBeamSpan = -1f
         cachedSandSpan = -1f
         cachedHaloCol = 0
+        cachedStaticW = 0
+        cachedStaticH = 0
+        cachedStaticPalHash = 0
         wallHaloBitmap?.let { if (!it.isRecycled) it.recycle() }
         wallHaloBitmap = null
         interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }
         interiorVignetteBitmap = null
+        staticSubstrateBitmap?.let { if (!it.isRecycled) it.recycle() }
+        staticSubstrateBitmap = null
+        staticMidHardscapeBitmap?.let { if (!it.isRecycled) it.recycle() }
+        staticMidHardscapeBitmap = null
+        staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
+        staticForeBotanicalsBitmap = null
     }
 
     // Betta 3D Spine Scratch Buffers (Zero-Allocation!)
@@ -835,6 +881,7 @@ class AquariumBiotopeEngine {
 
         val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
         resolveAquariumPalette(config, snapshot)
+        invalidateStaticLayersIfNeeded()
 
         // 1. Physics Update
         updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
@@ -2892,50 +2939,64 @@ class AquariumBiotopeEngine {
      */
     private fun drawGradedSubstrateAndCaustics(canvas: Canvas, isBatterySaver: Boolean) {
         val botY = tankY + tankH
+        val subTopY = tankY + tankH * 0.72f
+        val subH = (botY - subTopY).roundToInt().coerceAtLeast(32)
+        val subW = tankW.roundToInt().coerceAtLeast(64)
 
-        // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
-        shapePath.rewind()
-        shapePath.moveTo(tankX, sandY - tankH * 0.045f)
-        shapePath.quadTo(tankX + tankW * 0.28f, sandY - tankH * 0.015f, tankX + tankW * 0.52f, sandY - tankH * 0.055f)
-        shapePath.quadTo(tankX + tankW * 0.78f, sandY - tankH * 0.125f, tankX + tankW, sandY - tankH * 0.105f)
-        shapePath.lineTo(tankX + tankW, botY)
-        shapePath.lineTo(tankX, botY)
-        shapePath.close()
-        fillPaint.color = aqPal.soilBack
-        canvas.drawPath(shapePath, fillPaint)
+        var sBmp = staticSubstrateBitmap
+        if (sBmp == null || sBmp.isRecycled) {
+            val bmp = Bitmap.createBitmap(subW, subH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.translate(-tankX, -subTopY)
 
-        // 2. Foreground Sweeping Cosmetic River Sand Valley
-        val sY0 = sandY - tankH * 0.035f
-        val sandSpan = (botY - sY0).coerceAtLeast(16f)
-        if (sandGrad == null || abs(cachedSandSpan - sandSpan) > 2f ||
-            cachedSandTop != aqPal.sandTop || cachedSandBot != aqPal.sandBot
-        ) {
-            cachedSandSpan = sandSpan
-            cachedSandTop = aqPal.sandTop; cachedSandBot = aqPal.sandBot
-            sandGrad = LinearGradient(0f, 0f, 0f, sandSpan, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
-        }
-        shaderMatrix.setTranslate(0f, sY0)
-        sandGrad?.setLocalMatrix(shaderMatrix)
-        shapePath.rewind()
-        shapePath.moveTo(tankX, sandY + tankH * 0.008f)
-        shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
-        shapePath.quadTo(tankX + tankW * 0.84f, sandY - tankH * 0.018f, tankX + tankW, sandY + tankH * 0.010f)
-        shapePath.lineTo(tankX + tankW, botY)
-        shapePath.lineTo(tankX, botY)
-        shapePath.close()
-        gradPaint.shader = sandGrad
-        canvas.drawPath(shapePath, gradPaint)
+            // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
+            shapePath.rewind()
+            shapePath.moveTo(tankX, sandY - tankH * 0.045f)
+            shapePath.quadTo(tankX + tankW * 0.28f, sandY - tankH * 0.015f, tankX + tankW * 0.52f, sandY - tankH * 0.055f)
+            shapePath.quadTo(tankX + tankW * 0.78f, sandY - tankH * 0.125f, tankX + tankW, sandY - tankH * 0.105f)
+            shapePath.lineTo(tankX + tankW, botY)
+            shapePath.lineTo(tankX, botY)
+            shapePath.close()
+            fillPaint.color = aqPal.soilBack
+            c.drawPath(shapePath, fillPaint)
 
-        // Subtle dark gravel grain along the sand-to-soil border
-        if (!aqPal.isAmoled) {
-            fillPaint.color = withAlpha(aqPal.stoneDark, 110)
-            for (g in 0 until 14) {
-                val gx = tankX + tankW * (0.06f + g * 0.068f)
-                val gy = sandY + tankH * (0.005f + ((g * 29) % 5) * 0.007f)
-                val gr = (tankW * (0.0032f + (g % 3) * 0.0014f)).coerceIn(1.2f, 3.2f)
-                canvas.drawOval(gx - gr * 1.4f, gy - gr * 0.7f, gx + gr * 1.4f, gy + gr * 0.7f, fillPaint)
+            // 2. Foreground Sweeping Cosmetic River Sand Valley
+            val sY0 = sandY - tankH * 0.035f
+            val sandSpan = (botY - sY0).coerceAtLeast(16f)
+            if (sandGrad == null || abs(cachedSandSpan - sandSpan) > 2f ||
+                cachedSandTop != aqPal.sandTop || cachedSandBot != aqPal.sandBot
+            ) {
+                cachedSandSpan = sandSpan
+                cachedSandTop = aqPal.sandTop; cachedSandBot = aqPal.sandBot
+                sandGrad = LinearGradient(0f, 0f, 0f, sandSpan, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
             }
+            shaderMatrix.setTranslate(0f, sY0)
+            sandGrad?.setLocalMatrix(shaderMatrix)
+            shapePath.rewind()
+            shapePath.moveTo(tankX, sandY + tankH * 0.008f)
+            shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
+            shapePath.quadTo(tankX + tankW * 0.84f, sandY - tankH * 0.018f, tankX + tankW, sandY + tankH * 0.010f)
+            shapePath.lineTo(tankX + tankW, botY)
+            shapePath.lineTo(tankX, botY)
+            shapePath.close()
+            gradPaint.shader = sandGrad
+            c.drawPath(shapePath, gradPaint)
+            gradPaint.shader = null
+
+            // Subtle dark gravel grain along the sand-to-soil border
+            if (!aqPal.isAmoled) {
+                fillPaint.color = withAlpha(aqPal.stoneDark, 110)
+                for (g in 0 until 14) {
+                    val gx = tankX + tankW * (0.06f + g * 0.068f)
+                    val gy = sandY + tankH * (0.005f + ((g * 29) % 5) * 0.007f)
+                    val gr = (tankW * (0.0032f + (g % 3) * 0.0014f)).coerceIn(1.2f, 3.2f)
+                    c.drawOval(gx - gr * 1.4f, gy - gr * 0.7f, gx + gr * 1.4f, gy + gr * 0.7f, fillPaint)
+                }
+            }
+            staticSubstrateBitmap = bmp
+            sBmp = bmp
         }
+        canvas.drawBitmap(sBmp, tankX, subTopY, null)
 
         // Shimmering Web-like Caustic Light Rings dancing on the pale sand!
         if (!isBatterySaver) {
@@ -2953,29 +3014,42 @@ class AquariumBiotopeEngine {
 
     /**
      * Midground Hardscape Island (z = 0.54):
-     * - Layered Seiryu / river stone base with soft contact shadows
-     * - Gnarled 3-branch Asian Spiderwood centerpiece with bark grain & Java Moss cushions
-     * - Java Fern lance fronds + Broad-leaf Anubias Betta hammocks + Glass Diffuser
+     * - Static Stones, 3-branch Spiderwood & Java Moss baked into 1 offscreen bitmap (zero per-frame paths!)
+     * - Dynamic waving Java Fern & Anubias fronds drawn lightly on top + Glass Diffuser
      */
     private fun drawMidgroundHardscape(canvas: Canvas, isBatterySaver: Boolean) {
-        // 1. Midground Stone Anchor Cluster supporting the Spiderwood Base (Golden-Ratio ~68% right!)
-        drawSculptedStone(canvas, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
-        drawSculptedStone(canvas, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
-        drawSculptedStone(canvas, tankX + tankW * 0.86f, sandY - tankH * 0.068f, tankW * 0.068f, tankH * 0.040f)
+        val midTopY = tankY + tankH * 0.25f
+        val midH = (tankH * 0.75f).roundToInt().coerceAtLeast(64)
+        val midW = tankW.roundToInt().coerceAtLeast(64)
 
-        // 2. Sculpted Multi-Branch Spiderwood Root Arch (forming a natural dark cave underneath!)
-        drawTaperedWoodCurve(canvas, 2, tankW * 0.016f, tankW * 0.005f, aqPal.woodDark)
-        drawTaperedWoodCurve(canvas, 0, tankW * 0.024f, tankW * 0.0055f, aqPal.woodMid)
-        drawTaperedWoodCurve(canvas, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
+        var mBmp = staticMidHardscapeBitmap
+        if (mBmp == null || mBmp.isRecycled) {
+            val bmp = Bitmap.createBitmap(midW, midH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.translate(-tankX, -midTopY)
+            // 1. Midground Stone Anchor Cluster supporting the Spiderwood Base (Golden-Ratio ~68% right!)
+            drawSculptedStone(c, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
+            drawSculptedStone(c, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
+            drawSculptedStone(c, tankX + tankW * 0.86f, sandY - tankH * 0.068f, tankW * 0.068f, tankH * 0.040f)
 
-        // Epiphytic Velvety Java Moss Cushions draped right along the upper curves of the spiderwood!
-        for (mt in mossTFracs) {
-            val mx = evalWoodMainX(mt)
-            val my = evalWoodMainY(mt) - tankH * 0.014f
-            val mr = tankW * (0.024f + (1f - mt) * 0.012f)
-            drawMossCushion(canvas, mx, my, mr)
+            // 2. Sculpted Multi-Branch Spiderwood Root Arch (forming a natural dark cave underneath!)
+            drawTaperedWoodCurve(c, 2, tankW * 0.016f, tankW * 0.005f, aqPal.woodDark)
+            drawTaperedWoodCurve(c, 0, tankW * 0.024f, tankW * 0.0055f, aqPal.woodMid)
+            drawTaperedWoodCurve(c, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
+
+            // Epiphytic Velvety Java Moss Cushions draped right along the upper curves of the spiderwood!
+            for (mt in mossTFracs) {
+                val mx = evalWoodMainX(mt)
+                val my = evalWoodMainY(mt) - tankH * 0.014f
+                val mr = tankW * (0.024f + (1f - mt) * 0.012f)
+                drawMossCushion(c, mx, my, mr)
+            }
+            drawMossCushion(c, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
+
+            staticMidHardscapeBitmap = bmp
+            mBmp = bmp
         }
-        drawMossCushion(canvas, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
+        canvas.drawBitmap(mBmp, tankX, midTopY, null)
 
         // 3. Java Fern (Microsorum pteropus) wavy emerald lance fronds erupting from driftwood nexus!
         drawJavaFernCluster(canvas, tankX + tankW * 0.72f, sandY - tankH * 0.14f, tankH * 0.24f, isBatterySaver)
@@ -3005,13 +3079,31 @@ class AquariumBiotopeEngine {
 
     /**
      * Foreground Botanicals (z = 0.25):
-     * - Mossy foreground accent stone + Cryptocoryne wendtii bronze/olive rosettes
-     * - Dwarf Hairgrass tufts + Fallen Indian Almond (Catappa) leaves + tiny Alder Cones!
+     * - Static stone, Marimo moss, Catappa leaves & Alder cones baked into 1 compact strip bitmap!
+     * - Swaying Cryptocoryne rosettes & Dwarf Hairgrass tufts drawn lightly on top.
      */
     private fun drawForegroundBotanicals(canvas: Canvas) {
-        // Foreground left accent river stone + velvety Marimo moss cushion
-        drawSculptedStone(canvas, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
-        drawMossCushion(canvas, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
+        val foreTopY = tankY + tankH * 0.76f
+        val foreH = (tankH * 0.24f).roundToInt().coerceAtLeast(32)
+        val foreW = tankW.roundToInt().coerceAtLeast(64)
+
+        var fBmp = staticForeBotanicalsBitmap
+        if (fBmp == null || fBmp.isRecycled) {
+            val bmp = Bitmap.createBitmap(foreW, foreH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.translate(-tankX, -foreTopY)
+            // Foreground left accent river stone + velvety Marimo moss cushion
+            drawSculptedStone(c, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
+            drawMossCushion(c, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
+            // Fallen Indian Almond (Catappa) leaves + tiny dark Alder Cones on the sand
+            drawCatappaLeaf(c, tankX + tankW * 0.38f, sandY + tankH * 0.024f, 9f)
+            drawCatappaLeaf(c, tankX + tankW * 0.64f, sandY + tankH * 0.032f, -12f)
+            drawAlderCone(c, tankX + tankW * 0.46f, sandY + tankH * 0.030f)
+            drawAlderCone(c, tankX + tankW * 0.29f, sandY + tankH * 0.028f)
+            staticForeBotanicalsBitmap = bmp
+            fBmp = bmp
+        }
+        canvas.drawBitmap(fBmp, tankX, foreTopY, null)
 
         // Bronze/Olive Cryptocoryne wendtii rosettes (native Southeast Asian Betta biotope flora!)
         drawCryptocoryneRosette(canvas, tankX + tankW * 0.30f, sandY + tankH * 0.004f, tankW * 0.0018f)
@@ -3021,12 +3113,6 @@ class AquariumBiotopeEngine {
         drawHairgrassTuft(canvas, tankX + tankW * 0.16f, sandY + tankH * 0.010f, tankH * 0.072f)
         drawHairgrassTuft(canvas, tankX + tankW * 0.56f, sandY + tankH * 0.004f, tankH * 0.062f)
         drawHairgrassTuft(canvas, tankX + tankW * 0.80f, sandY + tankH * 0.010f, tankH * 0.068f)
-
-        // Fallen Indian Almond (Catappa) leaves + tiny dark Alder Cones on the sand
-        drawCatappaLeaf(canvas, tankX + tankW * 0.38f, sandY + tankH * 0.024f, 9f)
-        drawCatappaLeaf(canvas, tankX + tankW * 0.64f, sandY + tankH * 0.032f, -12f)
-        drawAlderCone(canvas, tankX + tankW * 0.46f, sandY + tankH * 0.030f)
-        drawAlderCone(canvas, tankX + tankW * 0.29f, sandY + tankH * 0.028f)
     }
 
     /** Foreground Framing Plants (z = 0.11 — IN FRONT of hiding & midground Bettas, physically swaying when fish pass!) */
