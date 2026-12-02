@@ -43,7 +43,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnPreviewOcean: TextView
     private lateinit var btnPreviewPond: TextView
     private lateinit var btnPreviewAquarium: TextView
-    private lateinit var btnPreviewVivarium: TextView
     private lateinit var pondBoxContainer: LinearLayout
     private lateinit var textPondBoxTitle: TextView
     private lateinit var pondActionBar: View
@@ -70,7 +69,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnBiomeOcean: TextView
     private lateinit var btnBiomePond: TextView
     private lateinit var btnBiomeAquarium: TextView
-    private lateinit var btnBiomeVivarium: TextView
     private lateinit var btnPresetDaylight: TextView
     private lateinit var btnPresetDusk: TextView
     private lateinit var btnPresetOled: TextView
@@ -79,10 +77,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var textSceneSettingsTitle: TextView
     private lateinit var groupAquariumOnly: LinearLayout
     private lateinit var groupOutdoorOnly: LinearLayout
-    private lateinit var textIndoorCountLabel: TextView
-    private lateinit var textIndoorCountSub: TextView
-    private lateinit var textIndoorVisitorLabel: TextView
-    private lateinit var textIndoorVisitorSub: TextView
     private lateinit var btnBettaCount2: TextView
     private lateinit var btnBettaCount3: TextView
     private lateinit var textCatVisitorSwitch: TextView
@@ -227,7 +221,6 @@ class SettingsActivity : AppCompatActivity() {
         btnPreviewOcean = findViewById(R.id.btnPreviewOcean)
         btnPreviewPond = findViewById(R.id.btnPreviewPond)
         btnPreviewAquarium = findViewById(R.id.btnPreviewAquarium)
-        btnPreviewVivarium = findViewById(R.id.btnPreviewVivarium)
         pondBoxContainer = findViewById(R.id.pondBoxContainer)
         textPondBoxTitle = findViewById(R.id.textPondBoxTitle)
         pondActionBar = findViewById(R.id.pondActionBar)
@@ -253,7 +246,6 @@ class SettingsActivity : AppCompatActivity() {
         btnBiomeOcean = findViewById(R.id.btnBiomeOcean)
         btnBiomePond = findViewById(R.id.btnBiomePond)
         btnBiomeAquarium = findViewById(R.id.btnBiomeAquarium)
-        btnBiomeVivarium = findViewById(R.id.btnBiomeVivarium)
         btnPresetDaylight = findViewById(R.id.btnPresetDaylight)
         btnPresetDusk = findViewById(R.id.btnPresetDusk)
         btnPresetOled = findViewById(R.id.btnPresetOled)
@@ -261,10 +253,6 @@ class SettingsActivity : AppCompatActivity() {
         textSceneSettingsTitle = findViewById(R.id.textSceneSettingsTitle)
         groupAquariumOnly = findViewById(R.id.groupAquariumOnly)
         groupOutdoorOnly = findViewById(R.id.groupOutdoorOnly)
-        textIndoorCountLabel = findViewById(R.id.textIndoorCountLabel)
-        textIndoorCountSub = findViewById(R.id.textIndoorCountSub)
-        textIndoorVisitorLabel = findViewById(R.id.textIndoorVisitorLabel)
-        textIndoorVisitorSub = findViewById(R.id.textIndoorVisitorSub)
         btnBettaCount2 = findViewById(R.id.btnBettaCount2)
         btnBettaCount3 = findViewById(R.id.btnBettaCount3)
         textCatVisitorSwitch = findViewById(R.id.textCatVisitorSwitch)
@@ -332,11 +320,7 @@ class SettingsActivity : AppCompatActivity() {
         asciiPondView.onWaferDroppedListener = {
             val cGood = ContextCompat.getColor(this, R.color.ascii_good)
             textHuntStatus.setTextColor(cGood)
-            textHuntStatus.text = if (currentConfig.sceneBiome == SceneBiome.VIVARIUM) {
-                "vivarium ... ~ misted glass with sparkling dew droplets!"
-            } else {
-                "event ... [@] algae wafer dropped for bottom feeders"
-            }
+            textHuntStatus.text = "event ... [@] algae wafer dropped for bottom feeders"
         }
 
         asciiPondView.simulation.onCrownLevelUpListener = { speciesName ->
@@ -379,9 +363,6 @@ class SettingsActivity : AppCompatActivity() {
                 if (currentConfig.sceneBiome == SceneBiome.AQUARIUM) {
                     textBiomeStatus.text = "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
                     textHuntStatus.text = "aquarium ... ~ refreshed bettas & tankmates!"
-                } else if (currentConfig.sceneBiome == SceneBiome.VIVARIUM) {
-                    textBiomeStatus.text = "vivarium ... " + asciiPondView.simulation.activeVivariumSummary
-                    textHuntStatus.text = "vivarium ... ~ swapped twig hero & refreshed bugs!"
                 } else {
                     textHuntStatus.text = "ocean ... ~ " + visitor + " gliding past window"
                 }
@@ -399,13 +380,6 @@ class SettingsActivity : AppCompatActivity() {
                     val catEvent = asciiPondView.summonPredatorNow()
                     textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
                     textHuntStatus.text = "aquarium ... ! " + catEvent
-                } else if (currentConfig.sceneBiome == SceneBiome.VIVARIUM) {
-                    if (!currentConfig.enableCatVisitor) {
-                        updateConfig(currentConfig.copy(enableCatVisitor = true))
-                    }
-                    val frogEvent = asciiPondView.summonPredatorNow()
-                    textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_accent))
-                    textHuntStatus.text = "vivarium ... * " + frogEvent
                 } else {
                     if (!currentConfig.huntMode.isEnabled) {
                         updateConfig(currentConfig.copy(huntMode = HuntMode.NATURAL))
@@ -464,11 +438,9 @@ class SettingsActivity : AppCompatActivity() {
         btnPreviewOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
         btnPreviewPond.setOnClickListener { haptic(it); switchScene(SceneBiome.ZEN_POND) }
         btnPreviewAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
-        btnPreviewVivarium.setOnClickListener { haptic(it); switchScene(SceneBiome.VIVARIUM) }
         btnBiomeOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
         btnBiomePond.setOnClickListener { haptic(it); switchScene(SceneBiome.ZEN_POND) }
         btnBiomeAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
-        btnBiomeVivarium.setOnClickListener { haptic(it); switchScene(SceneBiome.VIVARIUM) }
 
         // Card 1: Lighting Presets (cleanly apply to whichever scene is active!)
         fun applyLightingPreset(label: String, preset: WallpaperConfig) {
@@ -479,11 +451,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         btnPresetDaylight.setOnClickListener {
             haptic(it)
-            val naturalPal = if (currentConfig.sceneBiome == SceneBiome.ZEN_POND || currentConfig.sceneBiome == SceneBiome.VIVARIUM) {
-                PaletteFamily.MOSS
-            } else {
-                PaletteFamily.LAGOON
-            }
+            val naturalPal = if (currentConfig.sceneBiome == SceneBiome.ZEN_POND) PaletteFamily.MOSS else PaletteFamily.LAGOON
             applyLightingPreset(
                 "daylight",
                 currentConfig.copy(
@@ -750,83 +718,50 @@ class SettingsActivity : AppCompatActivity() {
         asciiPondView.config = currentConfig
         updateSolarScrubberUi()
         val isAquarium = currentConfig.sceneBiome == SceneBiome.AQUARIUM
-        val isVivarium = currentConfig.sceneBiome == SceneBiome.VIVARIUM
-        val isIndoor = isAquarium || isVivarium
 
-        textBiomeStatus.text = when (currentConfig.sceneBiome) {
-            SceneBiome.AQUARIUM -> "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
-            SceneBiome.VIVARIUM -> "vivarium ... " + asciiPondView.simulation.activeVivariumSummary
-            else -> "biome ... " + asciiPondView.simulation.activeSpeciesSummary
+        textBiomeStatus.text = if (isAquarium) {
+            "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
+        } else {
+            "biome ... " + asciiPondView.simulation.activeSpeciesSummary
         }
         textPondBoxTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN WINDOW · tap water to feed"
             SceneBiome.ZEN_POND -> "ZEN POND · tap water to feed"
             SceneBiome.AQUARIUM -> "BETTA TANK · tap water to feed · rim for cat"
-            SceneBiome.VIVARIUM -> "VIVARIUM · tap bugs · hold to mist glass"
         }
-        btnSummonPredator.text = when (currentConfig.sceneBiome) {
-            SceneBiome.AQUARIUM -> "cat"
-            SceneBiome.VIVARIUM -> "frog"
-            else -> "predator"
-        }
+        btnSummonPredator.text = if (isAquarium) "cat" else "predator"
         textSceneDesc.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "coral reef, whales, rays & open ocean horizon"
             SceneBiome.ZEN_POND -> "koi pond, blooming lotus pads & shoreline reeds"
             SceneBiome.AQUARIUM -> "planted betta tank, rasboras, glass catfish & curious cat"
-            SceneBiome.VIVARIUM -> "storybook big-eyed bugs, curled ferns & glowing night mushrooms"
         }
         textSceneSettingsTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN OPTIONS"
             SceneBiome.ZEN_POND -> "ZEN POND OPTIONS"
             SceneBiome.AQUARIUM -> "BETTA TANK OPTIONS"
-            SceneBiome.VIVARIUM -> "VIVARIUM OPTIONS"
         }
-        groupAquariumOnly.visibility = if (isIndoor) View.VISIBLE else View.GONE
-        groupOutdoorOnly.visibility = if (isIndoor) View.GONE else View.VISIBLE
+        groupAquariumOnly.visibility = if (isAquarium) View.VISIBLE else View.GONE
+        groupOutdoorOnly.visibility = if (isAquarium) View.GONE else View.VISIBLE
 
-        // Adapt indoor enclosure & shared labels cleanly to active scene
-        if (isVivarium) {
-            textIndoorCountLabel.text = "bug activity"
-            textIndoorCountSub.text = "ladybug, bee/moth, mantis/damselfly & twilight fireflies"
-            btnBettaCount2.text = "cozy"
-            btnBettaCount3.text = "lively"
-            textIndoorVisitorLabel.text = "rare tree frog"
-            textIndoorVisitorSub.text = "big-eyed green frog occasionally hops onto the mossy twig"
+        // Adapt shared labels cleanly to active scene
+        textBottomFeedersLabel.text = if (isAquarium) "tank cleaners & critters" else "bottom critters"
+        textBottomFeedersSub.text = if (isAquarium) {
+            "otos, pleco, corys, cherry shrimps & snail"
         } else {
-            textIndoorCountLabel.text = "betta fish"
-            textIndoorCountSub.text = "plus rasboras, glass catfish & kuhli loach"
-            btnBettaCount2.text = "2 bettas"
-            btnBettaCount3.text = "3 bettas"
-            textIndoorVisitorLabel.text = "curious pet cat"
-            textIndoorVisitorSub.text = "occasionally peeks over rim & taps glass"
+            "crabs, cleaner shrimp, sand goby & conch"
         }
-
-        textBottomFeedersLabel.text = when (currentConfig.sceneBiome) {
-            SceneBiome.AQUARIUM -> "tank cleaners & critters"
-            SceneBiome.VIVARIUM -> "moss floor critters"
-            else -> "bottom critters"
-        }
-        textBottomFeedersSub.text = when (currentConfig.sceneBiome) {
-            SceneBiome.AQUARIUM -> "otos, pleco, corys, cherry shrimps & snail"
-            SceneBiome.VIVARIUM -> "jewel beetle, roly-poly pillbug & glass snail"
-            else -> "crabs, cleaner shrimp, sand goby & conch"
-        }
-        textWaterlineLabel.text = if (isIndoor) "glass rim position" else "horizon height"
-        textWaterlineSub.text = if (isIndoor) {
+        textWaterlineLabel.text = if (isAquarium) "tank rim position" else "horizon height"
+        textWaterlineSub.text = if (isAquarium) {
             "leaves room above for your lock-screen clock"
         } else {
             "adjusts sky vs underwater split"
         }
-        textClarityLabel.text = when (currentConfig.sceneBiome) {
-            SceneBiome.AQUARIUM -> "overhead LED light rays"
-            SceneBiome.VIVARIUM -> "grow-lamp & mist glow"
-            else -> "water clarity & sun rays"
-        }
-        btnClarityLow.text = if (isIndoor) "soft" else "hazy"
-        btnClarityMid.text = if (isIndoor) "bright" else "clear"
-        btnClarityHigh.text = if (isIndoor) "vivid" else "crystal"
-        textBatteryLanternLabel.text = if (isIndoor) "charging lamp LED" else "battery stone lantern"
-        textBatteryLanternSub.text = if (isIndoor) {
+        textClarityLabel.text = if (isAquarium) "overhead LED light rays" else "water clarity & sun rays"
+        btnClarityLow.text = if (isAquarium) "soft" else "hazy"
+        btnClarityMid.text = if (isAquarium) "bright" else "clear"
+        btnClarityHigh.text = if (isAquarium) "vivid" else "crystal"
+        textBatteryLanternLabel.text = if (isAquarium) "charging lamp LED" else "battery stone lantern"
+        textBatteryLanternSub.text = if (isAquarium) {
             "gentle green pulse on lamp bar while charging"
         } else {
             "underwater lantern glows with battery level"
@@ -854,11 +789,9 @@ class SettingsActivity : AppCompatActivity() {
         stylePill(btnPreviewOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
         stylePill(btnPreviewPond, currentConfig.sceneBiome == SceneBiome.ZEN_POND, "Zen Pond scene")
         stylePill(btnPreviewAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
-        stylePill(btnPreviewVivarium, currentConfig.sceneBiome == SceneBiome.VIVARIUM, "Vivarium scene")
         stylePill(btnBiomeOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
         stylePill(btnBiomePond, currentConfig.sceneBiome == SceneBiome.ZEN_POND, "Zen Pond scene")
         stylePill(btnBiomeAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
-        stylePill(btnBiomeVivarium, currentConfig.sceneBiome == SceneBiome.VIVARIUM, "Vivarium scene")
 
         val isOledPreset = currentConfig.paletteFamily == PaletteFamily.AMOLED
         val isDuskPreset = !isOledPreset && currentConfig.paletteFamily == PaletteFamily.EMBER && currentConfig.timeCycleMode == TimeCycleMode.DUSK

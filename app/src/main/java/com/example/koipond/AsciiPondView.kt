@@ -161,11 +161,6 @@ class AsciiPondView @JvmOverloads constructor(
             invalidate()
             return msg
         }
-        if (config.sceneBiome == SceneBiome.VIVARIUM) {
-            val msg = simulation.summonVivariumFrogNow()
-            invalidate()
-            return msg
-        }
         val chance = if (config.huntMode == HuntMode.HARMLESS) 0f else config.huntMode.catchChance.coerceAtLeast(0.65f)
         simulation.triggerPredatorVisit(System.nanoTime(), chance)
         invalidate()

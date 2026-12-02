@@ -103,7 +103,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="6dp"
                 android:minHeight="38dp"
                 android:gravity="center"
                 android:background="@drawable/bg_pill_selected"
@@ -114,35 +114,23 @@
                 style="@style/AsciiText.Small"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.92"
-                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
                 android:minHeight="38dp"
                 android:gravity="center"
                 android:background="@drawable/bg_pill_unselected"
-                android:text="pond" />
+                android:text="zen pond" />
 
             <TextView
                 android:id="@+id/btnPreviewAquarium"
                 style="@style/AsciiText.Small"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.96"
-                android:layout_marginEnd="5dp"
+                android:layout_weight="1.15"
                 android:minHeight="38dp"
                 android:gravity="center"
                 android:background="@drawable/bg_pill_unselected"
-                android:text="betta" />
-
-            <TextView
-                android:id="@+id/btnPreviewVivarium"
-                style="@style/AsciiText.Small"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1.22"
-                android:minHeight="38dp"
-                android:gravity="center"
-                android:background="@drawable/bg_pill_unselected"
-                android:text="vivarium" />
+                android:text="betta tank" />
         </LinearLayout>
 
         <!-- Clean Rounded Preview Viewport Card -->
@@ -352,7 +340,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginEnd="5dp"
+                        android:layout_marginEnd="6dp"
                         android:minHeight="44dp"
                         android:gravity="center"
                         android:background="@drawable/bg_pill_selected"
@@ -363,35 +351,23 @@
                         style="@style/AsciiText.Small"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="0.92"
-                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
                         android:minHeight="44dp"
                         android:gravity="center"
                         android:background="@drawable/bg_pill_unselected"
-                        android:text="pond" />
+                        android:text="zen pond" />
 
                     <TextView
                         android:id="@+id/btnBiomeAquarium"
                         style="@style/AsciiText.Small"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="0.96"
-                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1.15"
                         android:minHeight="44dp"
                         android:gravity="center"
                         android:background="@drawable/bg_pill_unselected"
-                        android:text="betta" />
-
-                    <TextView
-                        android:id="@+id/btnBiomeVivarium"
-                        style="@style/AsciiText.Small"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1.22"
-                        android:minHeight="44dp"
-                        android:gravity="center"
-                        android:background="@drawable/bg_pill_unselected"
-                        android:text="vivarium" />
+                        android:text="betta tank" />
                 </LinearLayout>
 
                 <View
@@ -469,7 +445,7 @@
                     android:text="OCEAN OPTIONS"
                     android:textColor="@color/ascii_accent2" />
 
-                <!-- INDOOR ENCLOSURE OPTIONS (BETTA TANK & VIVARIUM) -->
+                <!-- BETTA TANK ONLY OPTIONS -->
                 <LinearLayout
                     android:id="@+id/groupAquariumOnly"
                     android:layout_width="match_parent"
@@ -478,14 +454,12 @@
                     android:visibility="gone">
 
                     <TextView
-                        android:id="@+id/textIndoorCountLabel"
                         style="@style/AsciiText.Body"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="betta fish" />
 
                     <TextView
-                        android:id="@+id/textIndoorCountSub"
                         style="@style/AsciiText.Small"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -540,14 +514,12 @@
                             android:orientation="vertical">
 
                             <TextView
-                                android:id="@+id/textIndoorVisitorLabel"
                                 style="@style/AsciiText.Body"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="curious pet cat" />
 
                             <TextView
-                                android:id="@+id/textIndoorVisitorSub"
                                 style="@style/AsciiText.Small"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -1420,7 +1392,7 @@
                     style="@style/AsciiText.Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="MINAMO v2.23.0"
+                    android:text="MINAMO v2.22.1"
                     android:textColor="@color/ascii_accent2" />
 
                 <TextView
@@ -1464,12 +1436,13 @@ engine ............. hybrid 720p baked-layer · gpu blit · 0% idle cpu"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="tap water ....... drop pellet (bettas &amp; rasboras feed!)
-long-press ...... sink wafer / mist vivarium glass droplets
-drag glass ...... sway ferns / water ripples &amp; wake
-tap bugs ........ pillbug curls up, ladybug hops, snail peeks
-tap lamp ........ pulse overhead aquarium / grow LED
+long-press ...... sink wafer (corys, loach &amp; shrimps gather!)
+drag water ...... bioluminescent wake / part fish
+tap tank lamp ... pulse overhead aquarium LED
 tap tank rim .... summon or shoo curious cat
 tap whale/orca .. trigger blowhole spout
+tap giant clam .. snap shell &amp; pearl bubbles
+tap lighthouse .. sweep golden beacon
 charging ........ lantern / lamp LED breathes" />
             </LinearLayout>
 
@@ -1494,16 +1467,19 @@ charging ........ lantern / lamp LED breathes" />
                     style="@style/AsciiText.Small"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="vivarium cast ... big-eyed ladybug · bee · luna moth · fireflies
-twig &amp; floor .... mantis · damselfly · jewel beetle · pillbug · snail
-rare visitor .... big-eyed green tree frog (hops onto mossy twig!)
-betta varieties . halfmoon · lace crowntail · dumbo · plakat
+                    android:text="betta varieties . halfmoon · lace crowntail · dumbo · plakat
+betta territory . flares gill-beard &amp; chases intruders!
 rotating shoals . rasboras · cardinals · galaxy danios · rummy-nose
 gliding pairs ... glass catfish · golden honey gouramis
-glass grazers ... bristlenose pleco · hillstream loach · otos
+glass grazers ... bristlenose pleco · hillstream butterfly loach · otos
 designer shrimp . red cherry · blue dream · crystal red bee
+bottom crew ..... banded kuhli loach · panda corys · glass snail
 curious cat ..... watches calmly or dips paw (fish escape!)
-ocean giants .... humpback whale · orca · dolphin pod · manta
+humpback whale .. deep visitor · blowhole spout
+orca whale ...... tall fin · theme-matched blaze
+dolphin pod ..... leaping acrobatic breaches
+whale shark ..... gentle spotted ocean giant
+giant manta ..... sweeping wingbeat glider
 predators ....... reef shark · swordfish · barracuda · moray" />
             </LinearLayout>
         </LinearLayout>
