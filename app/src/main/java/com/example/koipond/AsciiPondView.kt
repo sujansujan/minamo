@@ -50,9 +50,9 @@ class AsciiPondView @JvmOverloads constructor(
                 return
             }
             val targetFps = when (config.performanceMode) {
-                PerformanceMode.ECO -> 15
+                PerformanceMode.ECO -> 20
                 PerformanceMode.SMOOTH -> 60
-                PerformanceMode.BALANCED -> 30
+                PerformanceMode.BALANCED -> 60
             }
             val minIntervalNs = 1_000_000_000L / targetFps
             if (lastDrawVsyncNs == 0L || frameTimeNanos - lastDrawVsyncNs >= minIntervalNs - 2_500_000L) {

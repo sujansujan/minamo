@@ -78,6 +78,7 @@ class AquariumBiotopeEngine {
         var targetZ = 0.45f
         var flare = 0f
         var zDepth = 0.45f
+        var sortZ = 0.45f
         var smoothFacing = 1f
         var chaseTargetKind = 0 // 0=Betta, 1=Rasbora, 2=GlassCatfish
         var chaseTargetIdx = 0
@@ -133,7 +134,8 @@ class AquariumBiotopeEngine {
         var dashPhase: Float = 0f,
         var dashTimer: Float = 28f,
         var snuffleTimer: Float = 0f,
-        var phase: Float = 0f
+        var phase: Float = 0f,
+        var sortZ: Float = zDepth
     )
 
     private class CherryShrimp(
@@ -196,7 +198,8 @@ class AquariumBiotopeEngine {
         var phase: Float = 0f,
         var dartTimer: Float = 0f,
         var smoothFacing: Float = 1f,
-        var smoothPitch: Float = 0f
+        var smoothPitch: Float = 0f,
+        var sortZ: Float = 0.45f
     )
 
     private class GlassCatfish(
@@ -209,7 +212,8 @@ class AquariumBiotopeEngine {
         var vz: Float = 0f,
         var smoothFacing: Float = 1f,
         var smoothPitch: Float = 0f,
-        var spookOffset: Float = 0f
+        var spookOffset: Float = 0f,
+        var sortZ: Float = zDepth
     )
 
     private class KuhliLoach {
@@ -225,6 +229,7 @@ class AquariumBiotopeEngine {
         var targetZ = 0.42f
         var stateTimer = 3.0f
         var zDepth = 0.42f
+        var sortZ = 0.42f
     }
 
     private class MicroBubble(
@@ -484,6 +489,45 @@ class AquariumBiotopeEngine {
     private val bodyPath = Path()
     private val rayStartsBuf = FloatArray(4)
     private val rayWidthsBuf = FloatArray(4)
+    private val mossTFracs = floatArrayOf(0.22f, 0.42f, 0.64f)
+    private val fernAngles = floatArrayOf(-52f, -26f, -4f, 20f, 44f)
+    private val anubiasOffX = floatArrayOf(-24f, 0f, 23f, -17f, 17f)
+    private val anubiasOffY = floatArrayOf(-11f, -22f, -12f, -1f, -1f)
+    private val anubiasAngles = floatArrayOf(-33f, -4f, 32f, -52f, 50f)
+    private val cryptAngles = floatArrayOf(-64f, -34f, -6f, 26f, 58f)
+
+    /**
+     * Smooth, flicker-proof 2.5D Painter's Algorithm Z-layering!
+     * - Prevents fish from flickering in & out of foliage via hysteresis deadbands around each plant plane.
+     * - Prevents fish from popping straight through solid foliage ("appearing out of nowhere") by locking
+     *   their Z-side while overlapping a foliage bounding box, so they always emerge naturally around the edges!
+     */
+    private fun advanceSafeSortZ(currentSortZ: Float, rawZ: Float, xFrac: Float, yFrac: Float, dt: Float): Float {
+        var target = rawZ.coerceIn(0.14f, 0.88f)
+
+        // 1. Midground Spiderwood + Java Fern + Anubias Island (plane z = 0.54f)
+        val overlapsMidHardscape = (xFrac in 0.36f..0.94f && yFrac > 0.40f)
+        if (overlapsMidHardscape) {
+            target = if (currentSortZ < 0.54f) target.coerceAtMost(0.50f) else target.coerceAtLeast(0.58f)
+        } else if (abs(target - 0.54f) < 0.045f) {
+            target = if (currentSortZ < 0.54f) 0.495f else 0.585f
+        }
+
+        // 2. Foreground Stones + Cryptocoryne + Hairgrass (plane z = 0.25f)
+        val overlapsForeBotanicals = (yFrac > 0.72f)
+        if (overlapsForeBotanicals) {
+            target = if (currentSortZ < 0.25f) target.coerceAtMost(0.22f) else target.coerceAtLeast(0.28f)
+        } else if (abs(target - 0.25f) < 0.035f) {
+            target = if (currentSortZ < 0.25f) 0.215f else 0.285f
+        }
+
+        // 3. Foreground Framing Vallisneria (plane z = 0.11f) — swimmers stay behind or cleanly clear!
+        if ((xFrac < 0.16f || xFrac > 0.84f) && yFrac > 0.32f) {
+            target = target.coerceAtLeast(0.15f)
+        }
+
+        return currentSortZ + (target - currentSortZ) * (1f - exp(-4.2f * dt))
+    }
 
     // Parallax-Invariant Cached LinearGradients + Tiny 128x128 Pre-Baked Radial Bitmaps (64KB each, zero per-tilt allocs!)
     private val aqPal = AquariumPalette()
@@ -829,18 +873,18 @@ class AquariumBiotopeEngine {
         // Enqueue Foreground Framing Vallisneria at z = 0.11 (Bettas hide right behind these!)
         enqueue(8, 0, 0.11f)
 
-        // Enqueue Active Bettas & Unique Community Species (Schooling Harlequin Rasboras, Glass Catfish, Kuhli Loach)
-        for (i in 0 until activeBettaCount) enqueue(0, i, bettas[i].zDepth)
-        for (i in rasboras.indices) enqueue(9, i, rasboras[i].z)
-        for (i in glassCats.indices) enqueue(10, i, glassCats[i].zDepth)
-        enqueue(11, 0, kuhli.zDepth)
+        // Enqueue Active Bettas & Unique Community Species using flicker-proof, overlap-locked sortZ!
+        for (i in 0 until activeBettaCount) enqueue(0, i, bettas[i].sortZ)
+        for (i in rasboras.indices) enqueue(9, i, rasboras[i].sortZ)
+        for (i in glassCats.indices) enqueue(10, i, glassCats[i].sortZ)
+        enqueue(11, 0, kuhli.sortZ)
 
         // Enqueue Tank Cleaners & Critters (so front-glass Oto/Pleco/Snail draw OVER everything,
         // and back-glass Oto/Pleco/Snail draw BEHIND hardscape & Bettas!)
         if (config.enableBottomFeeders) {
             for (i in otos.indices) enqueue(1, i, otos[i].zDepth)
             enqueue(2, 0, pleco.zDepth)
-            for (i in corys.indices) enqueue(3, i, corys[i].zDepth)
+            for (i in corys.indices) enqueue(3, i, corys[i].sortZ)
             for (i in shrimps.indices) enqueue(4, i, shrimps[i].zDepth)
             enqueue(5, 0, snail.zDepth)
         }
@@ -970,6 +1014,7 @@ class AquariumBiotopeEngine {
             b.vy = 0f
             b.vz = sin(yaw) * 0.025f
             b.zDepth = hz
+            b.sortZ = hz
             b.swimPhase = idx * 2.1f
             b.pecPhase = idx * 1.4f
             b.breathTimer = 14f + idx * 9f
@@ -984,6 +1029,7 @@ class AquariumBiotopeEngine {
             r.x = tankX + tankW * (0.28f + (i % 3) * 0.065f + (rand.nextFloat() - 0.5f) * 0.02f)
             r.y = waterY + waterSpan * (0.26f + (i / 3) * 0.085f + (rand.nextFloat() - 0.5f) * 0.03f)
             r.z = (0.26f + i * 0.09f).coerceIn(0.20f, 0.72f)
+            r.sortZ = r.z
             r.vx = tankW * 0.065f
             r.vy = 0f
             r.vz = 0f
@@ -1004,6 +1050,7 @@ class AquariumBiotopeEngine {
         kuhli.vy = 0f
         kuhli.vz = 0f
         kuhli.zDepth = 0.42f
+        kuhli.sortZ = 0.42f
 
         // Diffuser micro-bubbles (slots 0..13)
         for (i in 0 until 14) {
@@ -1559,9 +1606,14 @@ class AquariumBiotopeEngine {
                                 else -> {
                                     b.state = BettaState.CRUISE
                                     b.stateTimer = 3.4f + rand.nextFloat() * 3.6f
-                                    b.targetX = 0.12f + rand.nextFloat() * 0.76f
-                                    b.targetY = 0.12f + rand.nextFloat() * 0.72f
-                                    b.targetZ = 0.12f + rand.nextFloat() * 0.76f // Full front-glass <-> back-plant 3D freedom!
+                                    b.targetX = 0.14f + rand.nextFloat() * 0.72f
+                                    b.targetY = 0.12f + rand.nextFloat() * 0.68f
+                                    // Keep normal cruising cleanly in open mid-front water (avoids popping out of back foliage!)
+                                    b.targetZ = if (b.targetX > 0.36f && b.targetY > 0.40f) {
+                                        0.18f + rand.nextFloat() * 0.30f
+                                    } else {
+                                        0.16f + rand.nextFloat() * 0.54f
+                                    }
                                 }
                             }
                         }
@@ -1678,9 +1730,12 @@ class AquariumBiotopeEngine {
                 val rd = sqrtSafe(rdx * rdx + rdy * rdy + rdzPx * rdzPx).coerceAtLeast(0.001f)
                 b.nx[i] = px + (rdx / rd) * segLen
                 b.ny[i] = py + (rdy / rd) * segLen
-                b.nz[i] = (pz + ((rdzPx / rd) * segLen) / zScalePx).coerceIn(0.06f, 0.92f)
+                b.nz[i] = (pz + ((rdzPx / rd) * segLen) / zScalePx).coerceIn(0.14f, 0.90f)
             }
-            b.zDepth = b.nz[2]
+            val bxFrac = ((b.nx[0] - tankX) / tankW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val byFrac = ((b.ny[0] - waterY) / waterSpanY.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            b.sortZ = advanceSafeSortZ(b.sortZ, b.nz[0], bxFrac, byFrac, dt)
+            b.zDepth = b.sortZ
         }
 
         // 4B. Reactive Spring-Damped Plant Sway (passing Bettas & Rasboras part the Vallisneria leaves!)
@@ -1803,7 +1858,10 @@ class AquariumBiotopeEngine {
 
             r.x = (r.x + r.vx * dt).coerceIn(tankX + tankW * 0.07f, tankX + tankW * 0.93f)
             r.y = (r.y + r.vy * dt).coerceIn(waterY + tankH * 0.055f, sandY - tankH * 0.14f)
-            r.z = (r.z + r.vz * dt).coerceIn(0.14f, 0.78f)
+            r.z = (r.z + r.vz * dt).coerceIn(0.16f, 0.76f)
+            val rxFrac = ((r.x - tankX) / tankW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val ryFrac = ((r.y - waterY) / waterSpanY.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            r.sortZ = advanceSafeSortZ(r.sortZ, r.z, rxFrac, ryFrac, dt)
             r.phase = (r.phase + dt * (5.6f + (spd / tankW.coerceAtLeast(1f)).coerceAtMost(0.22f) * 24f)) % 628.3185f
             val rTgtFace = if (r.vx >= 0f) 1f else -1f
             r.smoothFacing += (rTgtFace - r.smoothFacing) * (1f - exp(-7.5f * dt))
@@ -1862,7 +1920,8 @@ class AquariumBiotopeEngine {
             g.vz += ((dz * 0.65f) - g.vz) * blend
             g.normX = (g.normX + g.vx * dt).coerceIn(0.10f, 0.90f)
             g.normY = (g.normY + g.vy * dt).coerceIn(0.14f, 0.70f)
-            g.zDepth = (g.zDepth + g.vz * dt).coerceIn(0.16f, 0.78f)
+            g.zDepth = (g.zDepth + g.vz * dt).coerceIn(0.18f, 0.76f)
+            g.sortZ = advanceSafeSortZ(g.sortZ, g.zDepth, g.normX, g.normY, dt)
             if (abs(g.vx) > 0.012f) {
                 val tgtFace = if (g.vx >= 0f) 1f else -1f
                 g.smoothFacing += (tgtFace - g.smoothFacing) * (1f - exp(-5.0f * dt))
@@ -1941,7 +2000,10 @@ class AquariumBiotopeEngine {
             kuhli.ky[i] = (py + (rdy / rd) * kSeg).coerceAtMost(sandFloorYAtZ(pz) - tankH * 0.006f)
             kuhli.kz[i] = (pz + ((rdzPx / rd) * kSeg) / zScalePx).coerceIn(0.16f, 0.76f)
         }
-        kuhli.zDepth = kuhli.kz[2]
+        val kxFrac = ((kuhli.kx[0] - tankX) / tankW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val kyFrac = ((kuhli.ky[0] - waterY) / waterSpanY.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        kuhli.sortZ = advanceSafeSortZ(kuhli.sortZ, kuhli.kz[0], kxFrac, kyFrac, dt)
+        kuhli.zDepth = kuhli.sortZ
     }
 
     private fun startOtoTransit(o: OtoCleaner) {
@@ -2054,7 +2116,7 @@ class AquariumBiotopeEngine {
             SurfacePlane.WOOD -> {
                 val minT = if (aqPal.isDaylight) 0.14f else 0.18f
                 val maxT = if (aqPal.isDaylight) 0.34f else 0.74f
-                pleco.zDepth = 0.54f
+                pleco.zDepth = 0.535f
                 pleco.pauseTimer -= dt
                 if (pleco.pauseTimer <= 0f) {
                     if (pleco.woodT > maxT) pleco.woodDir = -1f
@@ -2171,7 +2233,7 @@ class AquariumBiotopeEngine {
             if (d > 0.022f) {
                 val spd = if (activeWaferX > 0f) 0.092f else 0.052f
                 c.normX = (c.normX + (dx / d) * spd * dt).coerceIn(0.12f, 0.84f)
-                c.zDepth = (c.zDepth + (dz / d) * spd * 0.85f * dt).coerceIn(0.12f, 0.74f)
+                c.zDepth = (c.zDepth + (dz / d) * spd * 0.85f * dt).coerceIn(0.16f, 0.72f)
                 if (abs(dx) > 0.01f) c.dir = if (dx >= 0f) 1f else -1f
                 c.snuffleTimer += dt
                 if (c.snuffleTimer > 0.82f && rand.nextFloat() < 0.48f) {
@@ -2179,6 +2241,7 @@ class AquariumBiotopeEngine {
                     spawnSandPuff(tankX + c.normX * tankW + c.dir * tankW * 0.018f, sandFloorYAtZ(c.zDepth))
                 }
             }
+            c.sortZ = advanceSafeSortZ(c.sortZ, c.zDepth, c.normX, c.normY, dt)
         }
 
         // D. Golden Mystery Snail (glides on Sand/Stones AND climbs Front Glass or Back Glass!)
@@ -2491,7 +2554,7 @@ class AquariumBiotopeEngine {
         }
         shaderMatrix.setTranslate(0f, beamY0)
         beamGrad?.setLocalMatrix(shaderMatrix)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(lampX + 6f, beamY0)
         shapePath.lineTo(lampX + lampW - 6f, beamY0)
         shapePath.lineTo(tankX + tankW + tankW * 0.045f, beamY1)
@@ -2537,7 +2600,7 @@ class AquariumBiotopeEngine {
         shaderMatrix.setTranslate(0f, waterY)
         waterGrad?.setLocalMatrix(shaderMatrix)
 
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(tankX, botY)
         for (i in 0 until waveN) {
             val wx = tankX + (i.toFloat() / (waveN - 1).toFloat()) * tankW
@@ -2589,7 +2652,7 @@ class AquariumBiotopeEngine {
                 val rx = tankX + tankW * rayStartsBuf[r]
                 val topW = (tankW * rayWidthsBuf[r]).coerceIn(tankW * 0.04f, tankW * 0.14f)
                 val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(rx, waterY)
                 shapePath.lineTo(rx + topW, waterY)
                 shapePath.lineTo(rx + topW * 1.65f + slant, sandY)
@@ -2625,7 +2688,7 @@ class AquariumBiotopeEngine {
         if (aqPal.isAmoled) return
         val backInsetX = tankW * 0.052f
         val backWaterY = waterY - tankH * 0.017f
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(tankX + backInsetX, backWaterY)
         shapePath.lineTo(tankX + tankW - backInsetX, backWaterY)
         shapePath.lineTo(tankX + tankW, waterY)
@@ -2732,7 +2795,7 @@ class AquariumBiotopeEngine {
         val glassStroke = withAlpha(aqPal.glassEdge, if (aqPal.isAmoled) 110 else 135)
         strokePaint.color = glassStroke
         strokePaint.strokeWidth = (tankW * 0.008f).coerceIn(2.6f, 5.5f)
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(pipeX, tankY)
         detailPath.lineTo(pipeX, pipeDipY)
         detailPath.quadTo(pipeX, pipeDipY + tankH * 0.032f, pipeX + tankW * 0.042f, pipeDipY + tankH * 0.022f)
@@ -2795,7 +2858,7 @@ class AquariumBiotopeEngine {
 
             strokePaint.color = rotStemCol
             strokePaint.strokeWidth = (tankW * 0.0028f).coerceIn(1.0f, 2.0f)
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(baseX, baseY)
             detailPath.quadTo(baseX + sway * 0.45f, baseY - hPx * 0.55f, baseX + sway, baseY - hPx)
             canvas.drawPath(detailPath, strokePaint)
@@ -2831,7 +2894,7 @@ class AquariumBiotopeEngine {
         val botY = tankY + tankH
 
         // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(tankX, sandY - tankH * 0.045f)
         shapePath.quadTo(tankX + tankW * 0.28f, sandY - tankH * 0.015f, tankX + tankW * 0.52f, sandY - tankH * 0.055f)
         shapePath.quadTo(tankX + tankW * 0.78f, sandY - tankH * 0.125f, tankX + tankW, sandY - tankH * 0.105f)
@@ -2853,7 +2916,7 @@ class AquariumBiotopeEngine {
         }
         shaderMatrix.setTranslate(0f, sY0)
         sandGrad?.setLocalMatrix(shaderMatrix)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(tankX, sandY + tankH * 0.008f)
         shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
         shapePath.quadTo(tankX + tankW * 0.84f, sandY - tankH * 0.018f, tankX + tankW, sandY + tankH * 0.010f)
@@ -2906,8 +2969,7 @@ class AquariumBiotopeEngine {
         drawTaperedWoodCurve(canvas, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
 
         // Epiphytic Velvety Java Moss Cushions draped right along the upper curves of the spiderwood!
-        val mossT = floatArrayOf(0.22f, 0.42f, 0.64f)
-        for (mt in mossT) {
+        for (mt in mossTFracs) {
             val mx = evalWoodMainX(mt)
             val my = evalWoodMainY(mt) - tankH * 0.014f
             val mr = tankW * (0.024f + (1f - mt) * 0.012f)
@@ -2930,7 +2992,7 @@ class AquariumBiotopeEngine {
         val cupTop = sandY - tankH * 0.056f
         strokePaint.color = 0x72DCF2F6
         strokePaint.strokeWidth = (tankW * 0.0040f).coerceIn(1.4f, 3.0f)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(tubeX, tankY + 4f)
         shapePath.lineTo(tubeX, cupBot - 6f)
         shapePath.quadTo(tubeX, cupBot, cupX, cupBot)
@@ -2995,7 +3057,7 @@ class AquariumBiotopeEngine {
             val sway = sin(simTime * 1.02f + i * 0.85f + xBase * 0.02f) * (tankW * 0.028f) * swayAmp + extraBendPx
             val bx = xBase + offset
             val by = sandY + tankH * 0.012f
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(bx - halfW, by)
             shapePath.quadTo(bx + sway * 0.45f - halfW * 0.72f, by - bh * 0.55f, bx + sway, by - bh)
             shapePath.quadTo(bx + sway * 0.45f + halfW * 0.85f, by - bh * 0.52f, bx + halfW, by)
@@ -3006,16 +3068,15 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawJavaFernCluster(canvas: Canvas, cx: Float, cy: Float, maxLen: Float, isBatterySaver: Boolean) {
-        val angles = floatArrayOf(-52f, -26f, -4f, 20f, 44f)
-        val count = if (isBatterySaver) 3 else angles.size
+        val count = if (isBatterySaver) 3 else fernAngles.size
         for (i in 0 until count) {
             val len = maxLen * (0.76f + (if (i == 2) 0.24f else (i % 2) * 0.14f))
             val hw = len * 0.155f
             val sway = sin(simTime * 0.95f + i * 1.1f) * 3.5f
             canvas.save()
             canvas.translate(cx, cy)
-            canvas.rotate(angles[i] + sway)
-            shapePath.reset()
+            canvas.rotate(fernAngles[i] + sway)
+            shapePath.rewind()
             shapePath.moveTo(0f, 0f)
             shapePath.cubicTo(-hw * 1.1f, -len * 0.30f, -hw * 0.95f, -len * 0.72f, 0f, -len)
             shapePath.cubicTo(hw * 0.95f, -len * 0.72f, hw * 1.1f, -len * 0.30f, 0f, 0f)
@@ -3032,15 +3093,12 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawAnubiasCluster(canvas: Canvas, cx: Float, cy: Float, scale: Float) {
-        val offsetsX = floatArrayOf(-24f, 0f, 23f, -17f, 17f)
-        val offsetsY = floatArrayOf(-11f, -22f, -12f, -1f, -1f)
-        val angles = floatArrayOf(-33f, -4f, 32f, -52f, 50f)
-        for (i in offsetsX.indices) {
+        for (i in anubiasOffX.indices) {
             val sway = sin(simTime * 0.9f + i * 1.1f) * 1.6f
             canvas.save()
-            canvas.translate(cx + offsetsX[i] * scale, cy + offsetsY[i] * scale + sway)
-            canvas.rotate(angles[i])
-            shapePath.reset()
+            canvas.translate(cx + anubiasOffX[i] * scale, cy + anubiasOffY[i] * scale + sway)
+            canvas.rotate(anubiasAngles[i])
+            shapePath.rewind()
             shapePath.moveTo(0f, 12f * scale)
             shapePath.cubicTo(-13f * scale, 4f * scale, -12f * scale, -14f * scale, 0f, -20f * scale)
             shapePath.cubicTo(12f * scale, -14f * scale, 13f * scale, 4f * scale, 0f, 12f * scale)
@@ -3057,15 +3115,14 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawCryptocoryneRosette(canvas: Canvas, cx: Float, cy: Float, scale: Float) {
-        val angles = floatArrayOf(-64f, -34f, -6f, 26f, 58f)
-        for (i in angles.indices) {
+        for (i in cryptAngles.indices) {
             val sway = sin(simTime * 0.85f + i) * 1.8f
             canvas.save()
             canvas.translate(cx, cy)
-            canvas.rotate(angles[i] + sway)
+            canvas.rotate(cryptAngles[i] + sway)
             val len = (24f + (i % 2) * 8f) * scale
             val hw = 6.2f * scale
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(0f, 0f)
             shapePath.quadTo(-hw * 1.2f, -len * 0.45f, 0f, -len)
             shapePath.quadTo(hw * 1.2f, -len * 0.45f, 0f, 0f)
@@ -3086,7 +3143,7 @@ class AquariumBiotopeEngine {
             val spread = i * (tankW * 0.009f)
             val sway = sin(simTime * 1.3f + i * 0.7f + cx * 0.03f) * (tankW * 0.010f)
             val bh = heightPx * (0.70f + (1f - abs(i) / 4f) * 0.35f)
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(cx + i * 1.8f, cy)
             detailPath.quadTo(cx + spread * 0.5f, cy - bh * 0.55f, cx + spread + sway, cy - bh)
             canvas.drawPath(detailPath, strokePaint)
@@ -3100,7 +3157,7 @@ class AquariumBiotopeEngine {
             canvas.drawOval(cx - rx * 1.06f, cy + ry * 0.15f, cx + rx * 1.06f, cy + ry * 1.10f, fillPaint)
         }
         // Faceted angular Seiryu / river rock contour (looks organic, not a plain ellipse!)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - rx, cy + ry * 0.35f)
         shapePath.quadTo(cx - rx * 0.88f, cy - ry * 0.65f, cx - rx * 0.25f, cy - ry)
         shapePath.quadTo(cx + rx * 0.45f, cy - ry * 0.92f, cx + rx * 0.88f, cy - ry * 0.25f)
@@ -3111,7 +3168,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, fillPaint)
 
         // Midtone facet, sunlit top ridge highlight & delicate Seiryu quartz mineral vein!
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx - rx * 0.75f, cy + ry * 0.08f)
         detailPath.quadTo(cx - rx * 0.25f, cy - ry * 0.92f, cx + rx * 0.58f, cy - ry * 0.58f)
         detailPath.quadTo(cx + rx * 0.20f, cy - ry * 0.05f, cx - rx * 0.75f, cy + ry * 0.08f)
@@ -3141,7 +3198,7 @@ class AquariumBiotopeEngine {
             woodLX[i] = px + nx * r; woodLY[i] = py + ny * r
             woodRX[i] = px - nx * r; woodRY[i] = py - ny * r
         }
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(woodLX[0], woodLY[0])
         for (i in 1..woodSteps) shapePath.lineTo(woodLX[i], woodLY[i])
         for (i in woodSteps downTo 0) shapePath.lineTo(woodRX[i], woodRY[i])
@@ -3150,7 +3207,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, fillPaint)
 
         // Subtle sunlit upper bark highlight & hand-inked longitudinal bark grain + knot!
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(woodRX[1], woodRY[1])
         for (i in 2 until woodSteps) detailPath.lineTo(woodRX[i], woodRY[i])
         strokePaint.color = withAlpha(aqPal.woodRim, 155)
@@ -3158,7 +3215,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(detailPath, strokePaint)
 
         // Hand-inked center wood-grain striation line + subtle knot oval on main arch
-        detailPath.reset()
+        detailPath.rewind()
         for (i in 1 until woodSteps - 1) {
             val gx = (woodLX[i] * 0.62f + woodRX[i] * 0.38f)
             val gy = (woodLY[i] * 0.62f + woodRY[i] * 0.38f)
@@ -3202,7 +3259,7 @@ class AquariumBiotopeEngine {
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(deg)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(-rx, 0f)
         shapePath.quadTo(0f, -ry, rx, 0f)
         shapePath.quadTo(0f, ry * 0.85f, -rx, 0f)
@@ -3337,7 +3394,7 @@ class AquariumBiotopeEngine {
             botEdgeX[i] = projX[i] - upX[i] * r
             botEdgeY[i] = projY[i] - upY[i] * r
         }
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(projX[0] + tangX[0] * unitLen * 0.075f * projS[0], projY[0] + tangY[0] * unitLen * 0.075f * projS[0])
         for (i in 0..7) bodyPath.lineTo(topEdgeX[i], topEdgeY[i])
         for (i in 7 downTo 0) bodyPath.lineTo(botEdgeX[i], botEdgeY[i])
@@ -3351,7 +3408,7 @@ class AquariumBiotopeEngine {
             canvas.drawCircle(projX[2], projY[2] + upY[2] * unitLen * 0.03f * projS[2], unitLen * 0.075f * projS[2], fillPaint)
             canvas.drawCircle(projX[4], projY[4] - upY[4] * unitLen * 0.02f * projS[4], unitLen * 0.062f * projS[4], fillPaint)
         }
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(topEdgeX[1], topEdgeY[1])
         for (i in 2..6) detailPath.lineTo(topEdgeX[i], topEdgeY[i])
         // Subtle twilight/night moonlight LED iridescence shimmer along the Betta's metallic dorsal scales!
@@ -3368,7 +3425,7 @@ class AquariumBiotopeEngine {
         // 5. VENTRAL RIBBONS & PECTORAL FINS (Undulating silk ribbons + luminous Dumbo butterfly wings!)
         val pecFlut = sin(b.pecPhase) * (unitLen * 0.095f) * projS[2]
         val ventLag = sin(b.swimPhase * 0.85f - 1.3f) * (unitLen * 0.065f) * projS[3]
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(projX[2] - upX[2] * unitLen * 0.11f * projS[2], projY[2] - upY[2] * unitLen * 0.11f * projS[2])
         val ventScale = if (b.variety == BettaVariety.PLAKAT) 0.58f else 1.0f
         detailPath.quadTo(
@@ -3393,7 +3450,7 @@ class AquariumBiotopeEngine {
             val fx = tangX[2]; val fy = tangY[2]
             val ux = upX[2]; val uy = upY[2]
 
-            veilPath.reset()
+            veilPath.rewind()
             veilPath.moveTo(bx - ux * (unitLen * 0.02f * projS[2]), by - uy * (unitLen * 0.02f * projS[2]))
             veilPath.cubicTo(
                 bx - fx * (earLen * 0.35f + sweepBack * 0.4f) + ux * (earW * 0.55f + rootWave),
@@ -3462,7 +3519,7 @@ class AquariumBiotopeEngine {
         rimCol: Int
     ) {
         val sign = if (isUpper) 1f else -1f
-        veilPath.reset()
+        veilPath.rewind()
         veilPath.moveTo(projX[startI] + sign * upX[startI] * unitLen * 0.09f * projS[startI], projY[startI] + sign * upY[startI] * unitLen * 0.09f * projS[startI])
         if (variety == BettaVariety.CROWNTAIL) {
             // Show-grade Lace Crowntail: graceful curved concave crescent scallops (NO jagged zig-zags!)
@@ -3499,7 +3556,7 @@ class AquariumBiotopeEngine {
         fillPaint.color = fillCol
         canvas.drawPath(veilPath, fillPaint)
         // Luminous backlit inner silk highlight wash along fin core (all varieties, including Crowntail!)
-        detailPath.reset()
+        detailPath.rewind()
         for (i in startI..endI) {
             val mx = projX[i] + (outX[i] - projX[i]) * 0.58f
             val my = projY[i] + (outY[i] - projY[i]) * 0.58f
@@ -3546,7 +3603,7 @@ class AquariumBiotopeEngine {
                 val rays = 8
 
                 // 1. Flowing concave-scalloped silk webbing fan
-                veilPath.reset()
+                veilPath.rewind()
                 veilPath.moveTo(tbX + upX[6] * unitLen * 0.055f * tbS, tbY + upY[6] * unitLen * 0.055f * tbS)
                 var prevX = 0f; var prevY = 0f
                 for (r in 0 until rays) {
@@ -3574,7 +3631,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(veilPath, fillPaint)
 
                 // Soft glowing inner translucent rose/magenta silk wash
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(tbX + upX[6] * unitLen * 0.04f * tbS, tbY + upY[6] * unitLen * 0.04f * tbS)
                 detailPath.cubicTo(
                     tmX + nuX * fanSpan * 0.82f, tmY + nuY * fanSpan * 0.82f,
@@ -3609,7 +3666,7 @@ class AquariumBiotopeEngine {
                         val midY = tmY + nuY * (fanSpan * f * 0.60f)
                         val tipX = tbX + dirX * (ext * arcEnv) + nuX * (fanSpan * f * 1.03f + rayRipple) + lagX * 0.85f
                         val tipY = tbY + dirY * (ext * arcEnv) + nuY * (fanSpan * f * 1.03f + rayRipple) + lagY * 0.85f
-                        detailPath.reset()
+                        detailPath.rewind()
                         detailPath.moveTo(tbX, tbY)
                         detailPath.quadTo(midX, midY, tipX, tipY)
                         canvas.drawPath(detailPath, strokePaint)
@@ -3623,7 +3680,7 @@ class AquariumBiotopeEngine {
                 val fanSpan = unitLen * 0.34f * billow * tbS
                 val endX = tbX + dirX * ext + lagX * 0.85f
                 val endY = tbY + dirY * ext + unitLen * 0.16f * tbS + lagY * 0.85f // Natural graceful downward veil drape!
-                veilPath.reset()
+                veilPath.rewind()
                 veilPath.moveTo(tbX + upX[6] * unitLen * 0.05f * tbS, tbY + upY[6] * unitLen * 0.05f * tbS)
                 veilPath.cubicTo(
                     tmX + nuX * fanSpan * 1.10f, tmY + nuY * fanSpan * 1.10f,
@@ -3648,7 +3705,7 @@ class AquariumBiotopeEngine {
                 val fanSpan = unitLen * 0.28f * billow * tbS
                 val endX = tbX + dirX * ext
                 val endY = tbY + dirY * ext
-                veilPath.reset()
+                veilPath.rewind()
                 veilPath.moveTo(tbX + upX[6] * unitLen * 0.055f * tbS, tbY + upY[6] * unitLen * 0.055f * tbS)
                 veilPath.cubicTo(
                     tbX + dirX * ext * 0.55f + nuX * fanSpan * 1.15f, tbY + dirY * ext * 0.55f + nuY * fanSpan * 1.15f,
@@ -3673,7 +3730,7 @@ class AquariumBiotopeEngine {
                 val fanSpan = unitLen * 0.56f * billow * tbS
                 val endX = tbX + dirX * ext + lagX
                 val endY = tbY + dirY * ext + lagY
-                veilPath.reset()
+                veilPath.rewind()
                 veilPath.moveTo(tbX + upX[6] * unitLen * 0.06f * tbS, tbY + upY[6] * unitLen * 0.06f * tbS)
                 veilPath.cubicTo(
                     tmX + nuX * fanSpan * 1.24f, tmY + nuY * fanSpan * 1.24f,
@@ -3696,7 +3753,7 @@ class AquariumBiotopeEngine {
                     strokePaint.strokeWidth = 0.85f
                     for (r in -3..3) {
                         val f = r / 3f
-                        detailPath.reset()
+                        detailPath.rewind()
                         detailPath.moveTo(tbX, tbY)
                         detailPath.quadTo(
                             tmX + nuX * fanSpan * 0.78f * f, tmY + nuY * fanSpan * 0.78f * f,
@@ -3743,13 +3800,13 @@ class AquariumBiotopeEngine {
                 fillPaint.color = finCol
                 strokePaint.color = withAlpha(aqPal.contour, 120)
                 strokePaint.strokeWidth = 0.68f
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0.8f * sc, -3.2f * sc)
                 shapePath.quadTo(-2.0f * sc, -8.2f * sc, -5.0f * sc, -2.6f * sc)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-9.2f * sc, bodyFlex)
                 shapePath.lineTo(-15.8f * sc, -4.4f * sc + wag)
                 shapePath.lineTo(-12.4f * sc, wag * 0.35f)
@@ -3759,7 +3816,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Sleek Cardinal Tetra torpedo silhouette
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(10.8f * sc, 0f)
                 bodyPath.quadTo(2.0f * sc, -4.4f * sc, -9.6f * sc, -1.0f * sc + bodyFlex)
                 bodyPath.lineTo(-9.6f * sc, 1.2f * sc + bodyFlex)
@@ -3769,7 +3826,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(bodyPath, fillPaint)
 
                 // Blazing full-length Ruby-Crimson lower half
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(6.5f * sc, 0.2f * sc)
                 detailPath.lineTo(-9.4f * sc, 0.2f * sc + bodyFlex)
                 detailPath.lineTo(-9.4f * sc, 1.2f * sc + bodyFlex)
@@ -3807,14 +3864,14 @@ class AquariumBiotopeEngine {
                 fillPaint.color = withAlpha(coralFin, 215)
                 strokePaint.color = aqPal.contour
                 strokePaint.strokeWidth = 0.72f
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0.6f * sc, -3.6f * sc)
                 shapePath.quadTo(-2.4f * sc, -9.2f * sc, -5.8f * sc, -2.8f * sc)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
                 canvas.drawPath(shapePath, strokePaint)
 
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-8.8f * sc, bodyFlex)
                 shapePath.lineTo(-15.2f * sc, -4.8f * sc + wag)
                 shapePath.lineTo(-11.8f * sc, wag * 0.35f)
@@ -3824,7 +3881,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Plump streamlined sapphire body
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(10.0f * sc, 0f)
                 bodyPath.quadTo(2.0f * sc, -5.2f * sc, -9.0f * sc, -1.2f * sc + bodyFlex)
                 bodyPath.lineTo(-9.0f * sc, 1.4f * sc + bodyFlex)
@@ -3865,14 +3922,14 @@ class AquariumBiotopeEngine {
                 fillPaint.color = withAlpha(tailWhite, 145)
                 strokePaint.color = withAlpha(aqPal.contour, 125)
                 strokePaint.strokeWidth = 0.68f
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0.8f * sc, -3.5f * sc)
                 shapePath.quadTo(-2.0f * sc, -8.5f * sc, -5.0f * sc, -2.8f * sc)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
                 // Bold Black-and-White Checkered Zebra Forked Tail!
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-9.0f * sc, bodyFlex)
                 shapePath.lineTo(-16.2f * sc, -5.0f * sc + wag)
                 shapePath.lineTo(-12.6f * sc, wag * 0.35f)
@@ -3891,7 +3948,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Sleek translucent pearl-silver body
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(10.6f * sc, 0f)
                 bodyPath.quadTo(2.2f * sc, -4.6f * sc, -9.2f * sc, -1.1f * sc + bodyFlex)
                 bodyPath.lineTo(-9.2f * sc, 1.3f * sc + bodyFlex)
@@ -3901,7 +3958,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(bodyPath, fillPaint)
 
                 // Glowing Ruby-Red Nose & Head Mask!
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(10.6f * sc, 0f)
                 detailPath.quadTo(7.4f * sc, -3.4f * sc, 4.6f * sc, -3.3f * sc)
                 detailPath.lineTo(4.6f * sc, 3.2f * sc)
@@ -3929,13 +3986,13 @@ class AquariumBiotopeEngine {
                 fillPaint.color = finCol
                 strokePaint.color = withAlpha(aqPal.contour, 150)
                 strokePaint.strokeWidth = 0.72f
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(1.2f * sc, -4.0f * sc)
                 shapePath.quadTo(-1.8f * sc, -9.8f * sc, -5.2f * sc, -3.2f * sc)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-8.8f * sc, bodyFlex)
                 shapePath.lineTo(-15.5f * sc, -4.8f * sc + wag)
                 shapePath.lineTo(-12.2f * sc, wag * 0.35f)
@@ -3944,7 +4001,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, fillPaint)
                 canvas.drawPath(shapePath, strokePaint)
 
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(10.5f * sc, 0f)
                 bodyPath.quadTo(2.5f * sc, -5.6f * sc, -9.2f * sc, -1.2f * sc + bodyFlex)
                 bodyPath.lineTo(-9.2f * sc, 1.4f * sc + bodyFlex)
@@ -3956,7 +4013,7 @@ class AquariumBiotopeEngine {
                 fillPaint.color = withAlpha(silverBelly, 185)
                 canvas.drawOval(-2.0f * sc, 0.2f * sc, 7.2f * sc, 3.8f * sc, fillPaint)
 
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(0.8f * sc, -2.2f * sc)
                 detailPath.lineTo(-9.0f * sc, -0.4f * sc + bodyFlex)
                 detailPath.lineTo(-9.0f * sc, 0.8f * sc + bodyFlex)
@@ -4010,7 +4067,7 @@ class AquariumBiotopeEngine {
             fillPaint.color = finEdge
             strokePaint.color = aqPal.contour
             strokePaint.strokeWidth = 0.82f
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(1.5f * sc, -6.2f * sc)
             shapePath.quadTo(-4.5f * sc, -13.2f * sc, -12.2f * sc, -5.5f * sc)
             shapePath.lineTo(-9.5f * sc, -3.2f * sc)
@@ -4019,7 +4076,7 @@ class AquariumBiotopeEngine {
             strokePaint.color = dorsalSheen
             canvas.drawPath(shapePath, strokePaint)
 
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(2.0f * sc, 5.4f * sc)
             shapePath.quadTo(-4.5f * sc, 11.8f * sc, -12.0f * sc, 4.8f * sc)
             shapePath.lineTo(-9.5f * sc, 2.5f * sc)
@@ -4028,7 +4085,7 @@ class AquariumBiotopeEngine {
             canvas.drawPath(shapePath, fillPaint)
 
             // Soft rounded caudal fan
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(-10.2f * sc, -2.0f * sc)
             shapePath.quadTo(-18.2f * sc, -5.8f * sc + wag, -18.6f * sc, wag * 0.5f)
             shapePath.quadTo(-18.2f * sc, 5.8f * sc + wag, -10.2f * sc, 2.0f * sc)
@@ -4038,7 +4095,7 @@ class AquariumBiotopeEngine {
             canvas.drawPath(shapePath, strokePaint)
 
             // Plump oval golden-honey body
-            bodyPath.reset()
+            bodyPath.rewind()
             bodyPath.moveTo(11.8f * sc, 0.2f * sc)
             bodyPath.cubicTo(7.5f * sc, -7.8f * sc, -3.5f * sc, -8.0f * sc, -10.8f * sc, -2.0f * sc)
             bodyPath.lineTo(-10.8f * sc, 2.2f * sc)
@@ -4054,11 +4111,11 @@ class AquariumBiotopeEngine {
             val feelWave = sin(g.phase * 0.85f) * 2.6f * sc
             strokePaint.color = apricotHi
             strokePaint.strokeWidth = 0.95f
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(3.5f * sc, 5.0f * sc)
             detailPath.quadTo(8.5f * sc, 10.5f * sc, 12.2f * sc + feelWave * 0.5f, 13.8f * sc + feelWave)
             canvas.drawPath(detailPath, strokePaint)
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(2.2f * sc, 5.2f * sc)
             detailPath.quadTo(-2.5f * sc, 11.5f * sc, -7.5f * sc, 12.5f * sc - feelWave * 0.6f)
             canvas.drawPath(detailPath, strokePaint)
@@ -4079,7 +4136,7 @@ class AquariumBiotopeEngine {
         val pearlHead = withAlpha(TimeOfDayPalette.lerpColor(0xFFE6EDF2.toInt(), aqPal.fogColor, fog * 0.4f), 195)
 
         // Continuously Rippling Translucent Underside Anal-Fin Ribbon!
-        veilPath.reset()
+        veilPath.rewind()
         veilPath.moveTo(4.5f * sc, 2.6f * sc)
         val steps = 8
         for (s in 0..steps) {
@@ -4098,7 +4155,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(veilPath, strokePaint)
 
         // Forked crystalline glass tail
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(-14.0f * sc, 0f)
         shapePath.lineTo(-21.5f * sc, -4.8f * sc + wag)
         shapePath.lineTo(-17.8f * sc, wag * 0.4f)
@@ -4109,7 +4166,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
 
         // Translucent Crystalline Glass Torso
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(13.5f * sc, 0.2f * sc)
         bodyPath.quadTo(5.0f * sc, -5.0f * sc, -14.2f * sc, -1.0f * sc)
         bodyPath.lineTo(-14.2f * sc, 1.2f * sc)
@@ -4138,11 +4195,11 @@ class AquariumBiotopeEngine {
         val whiskWave = sin(g.phase * 0.7f) * 2.0f * sc
         strokePaint.color = glassRim
         strokePaint.strokeWidth = 0.82f
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(13.0f * sc, 0.0f)
         detailPath.quadTo(18.5f * sc, -3.5f * sc, 24.5f * sc, -1.5f * sc + whiskWave)
         canvas.drawPath(detailPath, strokePaint)
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(12.6f * sc, 0.8f * sc)
         detailPath.quadTo(17.5f * sc, 3.0f * sc, 22.8f * sc, 2.4f * sc - whiskWave * 0.7f)
         canvas.drawPath(detailPath, strokePaint)
@@ -4167,7 +4224,7 @@ class AquariumBiotopeEngine {
         val baseThick = (tankW * 0.0115f).coerceIn(3.5f, 9.5f) * perspScale(kuhli.zDepth)
 
         // Smooth articulated eel body path along all 10 joints
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(kuhli.kx[0], kuhli.ky[0])
         for (i in 1 until KUHLI_N) {
             val mx = (kuhli.kx[i - 1] + kuhli.kx[i]) * 0.5f
@@ -4255,7 +4312,7 @@ class AquariumBiotopeEngine {
                 strokePaint.color = aqPal.contour
                 strokePaint.strokeWidth = 0.85f
                 for (side in -1..1 step 2) {
-                    shapePath.reset()
+                    shapePath.rewind()
                     shapePath.moveTo(side * 3.5f * sc, -3.5f * sc)
                     shapePath.quadTo(side * 12.5f * sc, -1.5f * sc, side * 9.5f * sc, 5.2f * sc)
                     shapePath.quadTo(side * 5.0f * sc, 4.0f * sc, side * 3.2f * sc, 1.5f * sc)
@@ -4267,7 +4324,7 @@ class AquariumBiotopeEngine {
                 }
 
                 // Forked undulating tail with iconic caudal-base diamond spot
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0f, 11.5f * sc)
                 shapePath.lineTo(-4.8f * sc + wag, 19.5f * sc)
                 shapePath.lineTo(0f + wag * 0.5f, 16.2f * sc)
@@ -4277,7 +4334,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Dark flank rim + pearly ivory flattened ventral belly
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(0f, -13.5f * sc)
                 bodyPath.cubicTo(-6.2f * sc, -11.5f * sc, -5.8f * sc, 3.5f * sc, -1.8f * sc, 12.5f * sc)
                 bodyPath.lineTo(1.8f * sc, 12.5f * sc)
@@ -4305,14 +4362,14 @@ class AquariumBiotopeEngine {
                 canvas.rotate(o.angleRad * (180f / PI.toFloat()) + 90f)
                 fillPaint.color = finCol
                 for (side in -1..1 step 2) {
-                    shapePath.reset()
+                    shapePath.rewind()
                     shapePath.moveTo(side * 3.2f * sc, -3.5f * sc)
                     shapePath.quadTo(side * 11.5f * sc, -1.0f * sc, side * 8.5f * sc, 5.0f * sc)
                     shapePath.lineTo(side * 3.0f * sc, 1.5f * sc)
                     shapePath.close()
                     canvas.drawPath(shapePath, fillPaint)
                 }
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0f, 11.5f * sc)
                 shapePath.lineTo(-4.5f * sc + wag, 19.0f * sc)
                 shapePath.lineTo(0f + wag * 0.5f, 16.0f * sc)
@@ -4320,7 +4377,7 @@ class AquariumBiotopeEngine {
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(0f, -13.2f * sc)
                 bodyPath.cubicTo(-5.8f * sc, -10.5f * sc, -5.2f * sc, 3.0f * sc, -1.6f * sc, 12.2f * sc)
                 bodyPath.lineTo(1.6f * sc, 12.2f * sc)
@@ -4348,13 +4405,13 @@ class AquariumBiotopeEngine {
                 }
                 // Dorsal & forked caudal fin
                 fillPaint.color = finCol
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(1.5f * sc, -4.0f * sc)
                 shapePath.quadTo(-2.5f * sc, -10.5f * sc, -6.0f * sc, -3.2f * sc)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-11f * sc, 0f)
                 shapePath.lineTo(-18.5f * sc, -4.5f * sc + wag)
                 shapePath.lineTo(-15.5f * sc, wag * 0.4f)
@@ -4363,7 +4420,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, fillPaint)
 
                 // Sleek torpedo body (olive dorsum + pearly belly + crisp black lateral stripe!)
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(12.5f * sc, 0.8f * sc)
                 bodyPath.quadTo(3.0f * sc, -6.2f * sc, -11.5f * sc, -1.6f * sc)
                 bodyPath.lineTo(-11.5f * sc, 1.8f * sc)
@@ -4420,7 +4477,7 @@ class AquariumBiotopeEngine {
                 strokePaint.color = aqPal.contour
                 strokePaint.strokeWidth = 1.0f
                 for (side in -1..1 step 2) {
-                    shapePath.reset()
+                    shapePath.rewind()
                     shapePath.moveTo(side * 6.5f * sc, -4.5f * sc)
                     shapePath.cubicTo(side * 19.5f * sc, -5.0f * sc, side * 19.0f * sc, 5.5f * sc, side * 11.5f * sc, 9.0f * sc)
                     shapePath.quadTo(side * 7.5f * sc, 6.0f * sc, side * 5.2f * sc, 2.5f * sc)
@@ -4428,7 +4485,7 @@ class AquariumBiotopeEngine {
                     canvas.drawPath(shapePath, fillPaint)
                     canvas.drawPath(shapePath, strokePaint)
                     // Pelvic fins
-                    shapePath.reset()
+                    shapePath.rewind()
                     shapePath.moveTo(side * 4.2f * sc, 6.5f * sc)
                     shapePath.quadTo(side * 11.5f * sc, 9.0f * sc, side * 7.8f * sc, 14.5f * sc)
                     shapePath.lineTo(side * 3.0f * sc, 11.5f * sc)
@@ -4438,7 +4495,7 @@ class AquariumBiotopeEngine {
                 }
 
                 // Sweeping armored caudal fin
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-2.2f * sc, 18.0f * sc)
                 shapePath.lineTo(-6.8f * sc + wag, 27.5f * sc)
                 shapePath.quadTo(wag * 0.6f, 24.5f * sc, 6.8f * sc + wag, 27.5f * sc)
@@ -4448,7 +4505,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Broad spade-shaped armored head + tapering body + pale ventral belly
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(0f, -17.5f * sc)
                 bodyPath.cubicTo(-10.5f * sc, -16.5f * sc, -10.5f * sc, 2.0f * sc, -2.5f * sc, 18.5f * sc)
                 bodyPath.lineTo(2.5f * sc, 18.5f * sc)
@@ -4482,14 +4539,14 @@ class AquariumBiotopeEngine {
                 canvas.rotate(pleco.angleRad * (180f / PI.toFloat()) + 90f)
                 fillPaint.color = armorCol
                 for (side in -1..1 step 2) {
-                    shapePath.reset()
+                    shapePath.rewind()
                     shapePath.moveTo(side * 6.0f * sc, -4.0f * sc)
                     shapePath.quadTo(side * 18.0f * sc, -2.5f * sc, side * 11.0f * sc, 8.5f * sc)
                     shapePath.lineTo(side * 5.0f * sc, 2.5f * sc)
                     shapePath.close()
                     canvas.drawPath(shapePath, fillPaint)
                 }
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(-2.0f * sc, 17.5f * sc)
                 shapePath.lineTo(-6.2f * sc + wag, 26.5f * sc)
                 shapePath.lineTo(6.2f * sc + wag, 26.5f * sc)
@@ -4497,7 +4554,7 @@ class AquariumBiotopeEngine {
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(0f, -16.5f * sc)
                 bodyPath.cubicTo(-9.8f * sc, -15.0f * sc, -9.2f * sc, 2.0f * sc, -2.2f * sc, 18.0f * sc)
                 bodyPath.lineTo(2.2f * sc, 18.0f * sc)
@@ -4523,7 +4580,7 @@ class AquariumBiotopeEngine {
                 else if (pleco.endX < pleco.startX) canvas.scale(1f, -1f)
 
                 // Tall ribbed triangular Bristlenose dorsal sail fin
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(1.5f * sc, -4.5f * sc)
                 shapePath.quadTo(-6.5f * sc, -17.5f * sc, -15.5f * sc, -4.0f * sc)
                 shapePath.close()
@@ -4539,7 +4596,7 @@ class AquariumBiotopeEngine {
                 }
 
                 // Armored teardrop torso + crescent tail
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(17.5f * sc, 1.5f * sc)
                 bodyPath.quadTo(4.0f * sc, -8.5f * sc, -17.5f * sc, -1.5f * sc)
                 bodyPath.lineTo(-26.5f * sc, -6.5f * sc + wag)
@@ -4553,7 +4610,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(bodyPath, strokePaint)
 
                 // Flared spotted pectoral fin
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(5.5f * sc, 3.0f * sc)
                 shapePath.quadTo(0f, 11.5f * sc, -6.5f * sc, 7.5f * sc)
                 shapePath.lineTo(-1.0f * sc, 3.2f * sc)
@@ -4598,7 +4655,7 @@ class AquariumBiotopeEngine {
                 // FRONT-GLASS VENTRAL BUTTERFLY DISC: Wide rippling rounded stingray suction wings + pale belly + pulsing mouth!
                 canvas.rotate(pleco.angleRad * (180f / PI.toFloat()) + 90f)
                 // Broad rounded fused butterfly pectoral & pelvic suction wings pressed flat to glass!
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0f, -15.2f * sc)
                 shapePath.cubicTo(-14.5f * sc, -13.5f * sc, -16.8f * sc - finRipple, 0.5f * sc, -11.5f * sc, 7.2f * sc)
                 shapePath.cubicTo(-13.8f * sc + finRipple, 11.5f * sc, -9.2f * sc, 16.0f * sc, -2.4f * sc, 15.2f * sc)
@@ -4613,7 +4670,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, strokePaint)
 
                 // Striped wagging tail fin
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(-2.2f * sc, 14.8f * sc)
                 detailPath.lineTo(-5.2f * sc + wag, 24.5f * sc)
                 detailPath.quadTo(wag * 0.6f, 22.0f * sc, 5.2f * sc + wag, 24.5f * sc)
@@ -4638,7 +4695,7 @@ class AquariumBiotopeEngine {
             SurfacePlane.BACK_GLASS -> {
                 // DORSAL MINI-STINGRAY VIEW ON BACK GLASS: Golden butterfly disc + dark espresso honeycomb/tiger markings!
                 canvas.rotate(pleco.angleRad * (180f / PI.toFloat()) + 90f)
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(0f, -15.2f * sc)
                 shapePath.cubicTo(-14.5f * sc, -13.5f * sc, -16.8f * sc - finRipple, 0.5f * sc, -11.5f * sc, 7.2f * sc)
                 shapePath.cubicTo(-13.8f * sc + finRipple, 11.5f * sc, -9.2f * sc, 16.0f * sc, -2.4f * sc, 15.2f * sc)
@@ -4650,7 +4707,7 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, fillPaint)
 
                 // Tail
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(-2.0f * sc, 14.8f * sc)
                 detailPath.lineTo(-4.8f * sc + wag, 24.0f * sc)
                 detailPath.lineTo(4.8f * sc + wag, 24.0f * sc)
@@ -4683,7 +4740,7 @@ class AquariumBiotopeEngine {
                 else if (pleco.endX < pleco.startX) canvas.scale(1f, -1f)
 
                 // Low arched golden-spotted butterfly dome + flat hugging pectoral skirt
-                bodyPath.reset()
+                bodyPath.rewind()
                 bodyPath.moveTo(15.5f * sc, 2.4f * sc)
                 bodyPath.quadTo(3.5f * sc, -7.8f * sc, -13.5f * sc, -0.5f * sc)
                 bodyPath.lineTo(-22.5f * sc, -4.5f * sc + wag)
@@ -4734,7 +4791,7 @@ class AquariumBiotopeEngine {
         canvas.rotate(pitch)
 
         // Tall multi-rayed Panda Corydoras dorsal fin with bold black patch!
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(2.5f * sc, -5.2f * sc)
         shapePath.quadTo(-2.5f * sc, -14.2f * sc, -7.8f * sc, -4.2f * sc)
         shapePath.close()
@@ -4745,7 +4802,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
 
         // Forked translucent tail fin
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(-10.0f * sc, 0f)
         shapePath.lineTo(-17.5f * sc, -5.8f * sc + wag)
         shapePath.lineTo(-14.2f * sc, wag * 0.45f)
@@ -4756,7 +4813,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
 
         // Arched armored Panda Cory body + flat bottom-skimming belly
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(13.2f * sc, 2.2f * sc)
         bodyPath.cubicTo(9.5f * sc, -6.5f * sc, 0.5f * sc, -8.5f * sc, -10.5f * sc, -1.6f * sc)
         bodyPath.lineTo(-10.5f * sc, 2.4f * sc)
@@ -4835,7 +4892,7 @@ class AquariumBiotopeEngine {
         canvas.scale(s.dir, 1f)
 
         // Fanned Uropod Tail
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(-6.2f * sc, 0.2f * sc)
         shapePath.lineTo(-10.5f * sc, 1.5f * sc)
         shapePath.lineTo(-9.2f * sc, 3.8f * sc)
@@ -4845,7 +4902,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, fillPaint)
 
         // Multi-Segment Arched Translucent Ruby Carapace (Head + 4 Abdomen Plates!)
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(7.8f * sc, -0.2f * sc)
         bodyPath.cubicTo(4.2f * sc, -4.6f * sc, -1.8f * sc, -4.4f * sc, -6.8f * sc, 0.4f * sc)
         bodyPath.quadTo(-1.2f * sc, 2.2f * sc, 7.8f * sc, -0.2f * sc)
@@ -4863,7 +4920,7 @@ class AquariumBiotopeEngine {
         } else {
             strokePaint.color = rubyHi
             strokePaint.strokeWidth = 1.0f * sc
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(5.2f * sc, -1.8f * sc)
             detailPath.quadTo(0.8f * sc, -3.5f * sc, -4.5f * sc, -0.8f * sc)
             canvas.drawPath(detailPath, strokePaint)
@@ -4892,11 +4949,11 @@ class AquariumBiotopeEngine {
         val antWave = sin(s.phase) * 1.8f * sc
         strokePaint.color = withAlpha(0xFFFFE4D8.toInt(), if (fog > 0.3f) 140 else 205)
         strokePaint.strokeWidth = 0.78f
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(7.4f * sc, -0.6f * sc)
         detailPath.quadTo(12.2f * sc, -4.8f * sc, 16.5f * sc, -3.4f * sc + antWave)
         canvas.drawPath(detailPath, strokePaint)
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(7.0f * sc, 0.2f * sc)
         detailPath.quadTo(11.5f * sc, -2.2f * sc, 14.8f * sc, -0.2f * sc - antWave * 0.7f)
         canvas.drawPath(detailPath, strokePaint)
@@ -4947,10 +5004,10 @@ class AquariumBiotopeEngine {
                 strokePaint.color = footCol
                 strokePaint.strokeWidth = 0.95f
                 val sway = sin(snail.phase) * 2.0f * sc
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(-2.2f * sc, -8.8f * sc); detailPath.quadTo(-5.5f * sc, -13.5f * sc, -7.2f * sc + sway, -16.2f * sc)
                 canvas.drawPath(detailPath, strokePaint)
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(2.2f * sc, -8.8f * sc); detailPath.quadTo(5.5f * sc, -13.5f * sc, 7.2f * sc - sway, -16.2f * sc)
                 canvas.drawPath(detailPath, strokePaint)
             }
@@ -4967,10 +5024,10 @@ class AquariumBiotopeEngine {
                 strokePaint.color = footCol
                 strokePaint.strokeWidth = 0.95f
                 val sway = sin(snail.phase) * 1.6f * sc
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(7.4f * sc, 0f); detailPath.quadTo(11.5f * sc, -2.5f * sc, 14.2f * sc, -4.5f * sc + sway)
                 canvas.drawPath(detailPath, strokePaint)
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(7.8f * sc, 1.0f * sc); detailPath.quadTo(11.2f * sc, -0.5f * sc, 13.0f * sc, -1.8f * sc - sway)
                 canvas.drawPath(detailPath, strokePaint)
             }
@@ -5016,7 +5073,7 @@ class AquariumBiotopeEngine {
             for (r in -1..1) {
                 val sway = sin(simTime * 1.0f + i + r * 0.8f) * (tankW * 0.012f)
                 val rootLen = tankH * (0.092f + (i % 2) * 0.036f)
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(fx + r * padRx * 0.36f, fy + padRy)
                 detailPath.quadTo(fx + r * padRx * 0.45f + sway * 0.5f, fy + rootLen * 0.55f, fx + r * padRx * 0.55f + sway, fy + rootLen)
                 canvas.drawPath(detailPath, strokePaint)
@@ -5082,7 +5139,7 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawMeniscusHighlight(canvas: Canvas) {
-        shapePath.reset()
+        shapePath.rewind()
         for (i in 0 until waveN) {
             val wx = tankX + (i.toFloat() / (waveN - 1).toFloat()) * tankW
             val wy = waterY + waveH[i] + sin(simTime * 1.35f + i * 0.24f) * (tankH * 0.0018f)
@@ -5103,7 +5160,7 @@ class AquariumBiotopeEngine {
         // Subtle diagonal low-iron glass reflection sheen
         if (!aqPal.isAmoled) {
             fillPaint.color = 0x0CFFFFFF
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(tankX + tankW * 0.08f, tankY + 2f)
             shapePath.lineTo(tankX + tankW * 0.17f, tankY + 2f)
             shapePath.lineTo(tankX + 2f, tankY + tankH * 0.34f)
@@ -5146,7 +5203,7 @@ class AquariumBiotopeEngine {
         canvas.rotate(catHeadTiltDeg)
 
         val twitch = sin(simTime * 28f) * catEarTwitch * (catUnit * 0.08f)
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(-catUnit * 0.85f, -catUnit * 0.44f)
         shapePath.quadTo(-catUnit * 1.04f, -catUnit * 1.12f, -catUnit * 0.88f + twitch, -catUnit * 1.44f)
         shapePath.quadTo(-catUnit * 0.54f, -catUnit * 1.18f, -catUnit * 0.34f, -catUnit * 0.90f)
@@ -5204,7 +5261,7 @@ class AquariumBiotopeEngine {
         val tailLen = (tankW * 0.028f) * easeRise
         val swish = sin(simTime * 1.9f) * (tailLen * 0.38f)
 
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(edgeX - catSide * 1.5f, baseY)
         detailPath.cubicTo(
             edgeX + catSide * tailLen * 0.75f, baseY - tailLen * 0.18f,
@@ -5233,7 +5290,7 @@ class AquariumBiotopeEngine {
             val targetPatY = waterY + maxPatDrop * (0.35f + (catGlassPatYFrac * 1.4f).coerceIn(0f, 0.65f))
             val patY = tankY + (targetPatY - tankY) * reach
 
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(rimX - catSide * catUnit * 0.24f, tankY - catUnit * 0.04f)
             detailPath.quadTo(rimX - catSide * catUnit * 0.48f, (tankY + patY) * 0.5f, patX, patY)
             strokePaint.color = aqPal.catBody
@@ -5269,7 +5326,7 @@ class AquariumBiotopeEngine {
             val pawX = rimX - catSide * (catUnit * (0.42f + reach * 0.22f))
             val pawY = tankY + catUnit * 0.04f + reach * (waterY - tankY + catUnit * 0.04f)
 
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(rimX - catSide * catUnit * 0.24f, tankY - catUnit * 0.05f)
             detailPath.quadTo(rimX - catSide * catUnit * 0.56f, tankY - catUnit * 0.16f + reach * catUnit * 0.16f, pawX, pawY)
             strokePaint.color = aqPal.catBody

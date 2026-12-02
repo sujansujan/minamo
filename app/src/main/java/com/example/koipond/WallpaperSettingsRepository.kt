@@ -89,14 +89,14 @@ enum class GridDensity(val id: Int, val label: String, val targetCols: Int) {
 }
 
 /**
- * Unified performance & battery profile (battery-first pacing for ultra-low CPU):
- * - ECO: 15fps cap, reduced ambient particles, tilt sensor off
- * - BALANCED: adaptive 24fps calm / 30fps active, auto-drops to 15fps under Battery Saver / <15% / thermal warm
- * - SMOOTH: adaptive 30fps calm / 60fps active, safely throttles under thermal/low-battery
+ * Unified performance & battery profile (exact VSync-divisor pacing for 60Hz/120Hz panels):
+ * - ECO: 20fps cap (1:3 / 1:6 VSync), reduced ambient particles, tilt sensor off
+ * - BALANCED: adaptive 30fps calm / 60fps active, auto-drops to 20fps under Battery Saver / <15% / thermal warm
+ * - SMOOTH: steady 60fps GPU-accelerated, safely throttles under thermal/low-battery
  */
 enum class PerformanceMode(val id: Int, val label: String, val maxFps: Int) {
-    ECO(1, "eco", 15),
-    BALANCED(0, "balanced", 30),
+    ECO(1, "eco", 20),
+    BALANCED(0, "balanced", 60),
     SMOOTH(2, "smooth", 60);
 
     companion object {

@@ -1260,7 +1260,7 @@
                         android:minHeight="40dp"
                         android:gravity="center"
                         android:background="@drawable/bg_pill_unselected"
-                        android:text="eco 15" />
+                        android:text="eco 20" />
 
                     <TextView
                         android:id="@+id/btnPerfBalanced"
@@ -1392,7 +1392,7 @@
                     style="@style/AsciiText.Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="MINAMO v2.19.0"
+                    android:text="MINAMO v2.20.0"
                     android:textColor="@color/ascii_accent2" />
 
                 <TextView
@@ -1410,7 +1410,7 @@
                     android:layout_marginTop="10dp"
                     android:text="predator catches ... 0
 school escapes ..... 0
-engine ............. isolated low-ram wallpaper · 0% hidden cpu"
+engine ............. gpu 60fps · auto-reclaim ram · 0% hidden cpu"
                     android:textColor="@color/ascii_dim" />
             </LinearLayout>
 

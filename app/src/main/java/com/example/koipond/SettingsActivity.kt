@@ -681,7 +681,7 @@ class SettingsActivity : AppCompatActivity() {
             "school escapes ..... " + escapes.toString() + nl +
             "elder crown fish ... " + crowns.toString() + nl +
             "last pond event .... " + lastEv + nl +
-            "engine ............. isolated low-ram wallpaper · 0% hidden cpu"
+            "engine ............. gpu 60fps · auto-reclaim ram · 0% hidden cpu"
     }
 
     private fun updateSolarScrubberUi() {
@@ -847,7 +847,7 @@ class SettingsActivity : AppCompatActivity() {
         stylePill(btnThemeDark, currentConfig.themeMode == ThemeMode.DARK, "Dark theme polarity")
 
         // Card 4: Motion & Battery
-        stylePill(btnPerfEco, currentConfig.performanceMode == PerformanceMode.ECO, "Eco 15fps")
+        stylePill(btnPerfEco, currentConfig.performanceMode == PerformanceMode.ECO, "Eco 20fps")
         stylePill(btnPerfBalanced, currentConfig.performanceMode == PerformanceMode.BALANCED, "Balanced frame rate")
         stylePill(btnPerfSmooth, currentConfig.performanceMode == PerformanceMode.SMOOTH, "Smooth 60fps")
         styleToggle(textGyroSwitch, findViewById(R.id.rowGyroSwitch), currentConfig.enableGyro, "3D tilt parallax")
