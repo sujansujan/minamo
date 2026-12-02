@@ -63,12 +63,12 @@ class MinamoPreviewView @JvmOverloads constructor(
     var onSpeciesRandomized: ((String, String) -> Unit)? = null
     var onWaferDroppedListener: (() -> Unit)? = null
 
-    private val vsyncArmRunnable = Runnable {
+    private val vsyncArmRunnable: Runnable = Runnable {
         if (!isRunning) return@Runnable
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
-    private val frameCallback = object : Choreographer.FrameCallback {
+    private val frameCallback: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!isRunning) return
             val targetFps = when (config.performanceMode) {
