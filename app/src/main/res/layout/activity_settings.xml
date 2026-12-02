@@ -1392,7 +1392,7 @@
                     style="@style/AsciiText.Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="MINAMO v2.21.0"
+                    android:text="MINAMO v2.22.0"
                     android:textColor="@color/ascii_accent2" />
 
                 <TextView
@@ -1410,7 +1410,7 @@
                     android:layout_marginTop="10dp"
                     android:text="predator catches ... 0
 school escapes ..... 0
-engine ............. hwc-scaled 0mb gpu · baked layers · 0% idle cpu"
+engine ............. hybrid 720p baked-layer · gpu blit · 0% idle cpu"
                     android:textColor="@color/ascii_dim" />
             </LinearLayout>
 

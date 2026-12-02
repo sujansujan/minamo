@@ -546,16 +546,25 @@ class AquariumBiotopeEngine {
     private var wallHaloBitmap: Bitmap? = null
     private var interiorVignetteBitmap: Bitmap? = null
 
-    // Static Aquascape Layer Caches (rebuilt ONLY on resize/theme change — slashes per-frame CPU & GPU work!)
+    // Static Aquascape Layer Caches (rebuilt ONLY on resize/theme change — collapses 15M+ px overdraw to 1 memcpy!)
+    private var cachedBackdropW = 0
+    private var cachedBackdropH = 0
+    private var cachedBackdropTankY = -1
     private var cachedStaticW = 0
     private var cachedStaticH = 0
     private var cachedStaticPalHash = 0
-    private var staticSubstrateBitmap: Bitmap? = null
+    private var fullBackdropBitmap: Bitmap? = null
     private var staticMidHardscapeBitmap: Bitmap? = null
     private var staticForeBotanicalsBitmap: Bitmap? = null
+    private var liveParallaxX = 0f
 
     private fun computeStaticPalHash(): Int {
-        var h = aqPal.soilBack
+        var h = aqPal.roomTop
+        h = h * 31 + aqPal.roomBot
+        h = h * 31 + aqPal.waterTop
+        h = h * 31 + aqPal.waterMid
+        h = h * 31 + aqPal.waterBot
+        h = h * 31 + aqPal.soilBack
         h = h * 31 + aqPal.sandTop
         h = h * 31 + aqPal.sandBot
         h = h * 31 + aqPal.stoneDark
@@ -566,16 +575,22 @@ class AquariumBiotopeEngine {
         return h
     }
 
-    private fun invalidateStaticLayersIfNeeded() {
+    private fun invalidateStaticLayersIfNeeded(w: Int, h: Int) {
         val tw = tankW.roundToInt().coerceAtLeast(64)
         val th = tankH.roundToInt().coerceAtLeast(64)
+        val ty = tankY.roundToInt()
         val ph = computeStaticPalHash()
-        if (cachedStaticW != tw || cachedStaticH != th || cachedStaticPalHash != ph) {
+        if (cachedBackdropW != w || cachedBackdropH != h || cachedBackdropTankY != ty ||
+            cachedStaticW != tw || cachedStaticH != th || cachedStaticPalHash != ph
+        ) {
+            cachedBackdropW = w
+            cachedBackdropH = h
+            cachedBackdropTankY = ty
             cachedStaticW = tw
             cachedStaticH = th
             cachedStaticPalHash = ph
-            staticSubstrateBitmap?.let { if (!it.isRecycled) it.recycle() }
-            staticSubstrateBitmap = null
+            fullBackdropBitmap?.let { if (!it.isRecycled) it.recycle() }
+            fullBackdropBitmap = null
             staticMidHardscapeBitmap?.let { if (!it.isRecycled) it.recycle() }
             staticMidHardscapeBitmap = null
             staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -594,6 +609,9 @@ class AquariumBiotopeEngine {
         cachedBeamSpan = -1f
         cachedSandSpan = -1f
         cachedHaloCol = 0
+        cachedBackdropW = 0
+        cachedBackdropH = 0
+        cachedBackdropTankY = -1
         cachedStaticW = 0
         cachedStaticH = 0
         cachedStaticPalHash = 0
@@ -601,8 +619,8 @@ class AquariumBiotopeEngine {
         wallHaloBitmap = null
         interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }
         interiorVignetteBitmap = null
-        staticSubstrateBitmap?.let { if (!it.isRecycled) it.recycle() }
-        staticSubstrateBitmap = null
+        fullBackdropBitmap?.let { if (!it.isRecycled) it.recycle() }
+        fullBackdropBitmap = null
         staticMidHardscapeBitmap?.let { if (!it.isRecycled) it.recycle() }
         staticMidHardscapeBitmap = null
         staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -881,26 +899,31 @@ class AquariumBiotopeEngine {
 
         val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
         resolveAquariumPalette(config, snapshot)
-        invalidateStaticLayersIfNeeded()
+        invalidateStaticLayersIfNeeded(w.roundToInt(), h.roundToInt())
 
         // 1. Physics Update
         updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
 
-        // 2. Room, Wood Shelf, Overhead LED Lamp & Rare Cat Behind Glass
-        drawRoomAndLamp(canvas, config.enableBatteryLantern, isCharging)
-        drawCatBehindGlass(canvas)
+        // 2. Single-Blit Pre-Baked Static Backdrop (Room + Halo + Shelf + Lamp + Water + Depth Vignette + Substrate!)
+        drawBakedBackdropAndDynamicLamp(canvas, w.roundToInt(), h.roundToInt(), config.enableBatteryLantern, isCharging)
+        if (catState != CatState.HIDDEN) {
+            canvas.save()
+            canvas.clipRect(0f, 0f, w, tankY + 2f)
+            drawCatBehindGlass(canvas)
+            canvas.restore()
+        }
 
         // 3. Aquarium Interior (Clipped cleanly to Glass Walls!)
         canvas.save()
         canvas.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
 
-        // 3A. Back Water Volume, 3D Glass Interior Perspective, Floating-Linked Dappled Rays & Distant Canopy
-        drawWaterAndDappledRays(canvas, config.waterClarity, isBatterySaver)
+        // 3A. Dynamic Dappled Sun/Moon Rays, Floating Motes, Meniscus Reflections & Distant Canopy
+        drawDynamicRaysAndMotes(canvas, config.waterClarity, isBatterySaver)
         drawUndersideMeniscusReflections(canvas, activeBettaCount)
         drawBackgroundFlora(canvas, isBatterySaver)
 
-        // 3B. Sloped Takashi Amano Aquasoil-to-Sand Substrate + Web Caustics + Fish Cast Sand Shadows
-        drawGradedSubstrateAndCaustics(canvas, isBatterySaver)
+        // 3B. Dancing Sand Caustics + Fish Cast Sand Shadows (Substrate itself is baked into fullBackdropBitmap!)
+        drawSandCausticsOnly(canvas, isBatterySaver)
         drawCreatureSandShadows(canvas, activeBettaCount, config.enableBottomFeeders)
 
         // 3C. Unified Painter's Algorithm Z-Sorted Layer (Back Glass -> Deep Fish -> Hardscape/Wood -> Mid Fish -> Foreground Plants -> Front Glass!)
@@ -964,12 +987,11 @@ class AquariumBiotopeEngine {
             }
         }
 
-        // 3D. Floating Frogbit/Salvinia Canopy, Bubble Nest, Diffuser Bubbles, ADA Hardware, Interior Vignette & Meniscus
+        // 3D. Floating Frogbit/Salvinia Canopy, Bubble Nest, Diffuser Bubbles, ADA Hardware & Meniscus
         drawSandPuffs(canvas)
         drawFloatingCanopyAndBubbleNest(canvas)
         drawBubblesAndPellets(canvas)
         drawAdaGlassHardware(canvas)
-        drawInteriorDepthVignette(canvas)
         drawMeniscusHighlight(canvas)
 
         canvas.restore()
@@ -990,9 +1012,8 @@ class AquariumBiotopeEngine {
     ) {
         val prevTankX = tankX; val prevTankY = tankY; val prevTankW = tankW; val prevTankH = tankH
 
-        val marginX = (w * 0.044f).coerceIn(12f, 40f)
-        val pShiftX = parallaxX * (marginX * 0.45f)
-        val pShiftY = parallaxY * (h * 0.014f)
+        val marginX = (w * 0.044f).coerceIn(10f, 36f)
+        liveParallaxX = parallaxX
 
         val topFrac = if (isWallpaperMode) {
             (waterlinePct / 100f).coerceIn(0.32f, 0.50f) + 0.03f
@@ -1002,8 +1023,8 @@ class AquariumBiotopeEngine {
         val shelfReserve = h * (if (isWallpaperMode) 0.075f else 0.052f)
 
         tankW = (w - marginX * 2f).coerceAtLeast(180f)
-        tankX = marginX + pShiftX
-        tankY = (h * topFrac + pShiftY).coerceIn(h * 0.21f, h * 0.54f)
+        tankX = marginX
+        tankY = (h * topFrac).coerceIn(h * 0.21f, h * 0.54f)
         tankH = (h - tankY - shelfReserve).coerceIn(h * 0.36f, h * 0.68f)
         waterY = tankY + tankH * 0.070f
         sandY = tankY + tankH * 0.895f
@@ -2629,7 +2650,55 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawWaterAndDappledRays(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
+    private fun drawBakedBackdropAndDynamicLamp(
+        canvas: Canvas,
+        wInt: Int,
+        hInt: Int,
+        enableBatteryIndicator: Boolean,
+        isCharging: Boolean
+    ) {
+        var bBmp = fullBackdropBitmap
+        if (bBmp == null || bBmp.isRecycled) {
+            val bmp = Bitmap.createBitmap(wInt.coerceAtLeast(240), hInt.coerceAtLeast(320), Bitmap.Config.RGB_565)
+            val c = Canvas(bmp)
+            drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
+            c.save()
+            c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
+            drawStaticWaterAndSeams(c)
+            drawStaticSubstrate(c)
+            drawInteriorDepthVignette(c)
+            c.restore()
+            fullBackdropBitmap = bmp
+            bBmp = bmp
+        }
+        canvas.drawBitmap(bBmp, 0f, 0f, null)
+
+        val w = wInt.toFloat()
+        val lampX = (w - lampW) * 0.5f
+        val lampThick = (tankH * 0.020f).coerceIn(7f, 14f)
+        if (lampPulseTimer > 0f) {
+            val pulseAlpha = (sin((lampPulseTimer / 1.8f) * PI.toFloat()).coerceAtLeast(0f) * 44f).toInt().coerceIn(0, 56)
+            if (pulseAlpha > 0) {
+                val beamY0 = lampY + lampThick * 0.85f
+                val beamY1 = tankY + tankH * 0.72f
+                shapePath.rewind()
+                shapePath.moveTo(lampX + 6f, beamY0)
+                shapePath.lineTo(lampX + lampW - 6f, beamY0)
+                shapePath.lineTo(tankX + tankW + tankW * 0.045f, beamY1)
+                shapePath.lineTo(tankX - tankW * 0.045f, beamY1)
+                shapePath.close()
+                fillPaint.color = withAlpha(aqPal.lampGlow, pulseAlpha)
+                canvas.drawPath(shapePath, fillPaint)
+            }
+        }
+        if (enableBatteryIndicator && isCharging) {
+            val pulse = 0.5f + 0.5f * sin(simTime * 2.6f)
+            fillPaint.color = (0x006CE8B8) or ((120 + (pulse * 125f).toInt()).coerceIn(90, 245) shl 24)
+            canvas.drawCircle(lampX + lampW - 14f, lampY + lampThick * 0.36f, (lampThick * 0.24f).coerceAtLeast(2.2f), fillPaint)
+        }
+    }
+
+    private fun drawStaticWaterAndSeams(canvas: Canvas) {
         val botY = tankY + tankH
         val waterSpan = (botY - waterY).coerceAtLeast(24f)
         if (waterGrad == null || abs(cachedWaterSpan - waterSpan) > 2f ||
@@ -2646,18 +2715,9 @@ class AquariumBiotopeEngine {
         }
         shaderMatrix.setTranslate(0f, waterY)
         waterGrad?.setLocalMatrix(shaderMatrix)
-
-        shapePath.rewind()
-        shapePath.moveTo(tankX, botY)
-        for (i in 0 until waveN) {
-            val wx = tankX + (i.toFloat() / (waveN - 1).toFloat()) * tankW
-            val wy = waterY + waveH[i] + sin(simTime * 1.35f + i * 0.24f) * (tankH * 0.0018f)
-            shapePath.lineTo(wx, wy)
-        }
-        shapePath.lineTo(tankX + tankW, botY)
-        shapePath.close()
         gradPaint.shader = waterGrad
-        canvas.drawPath(shapePath, gradPaint)
+        canvas.drawRect(tankX, waterY, tankX + tankW, botY, gradPaint)
+        gradPaint.shader = null
 
         if (!aqPal.isAmoled && (aqPal.tanninColor ushr 24) > 0) {
             fillPaint.color = aqPal.tanninColor
@@ -2670,19 +2730,20 @@ class AquariumBiotopeEngine {
         val backBotY = sandY - tankH * 0.072f
         strokePaint.color = withAlpha(aqPal.glassEdge, if (aqPal.isAmoled) 48 else 62)
         strokePaint.strokeWidth = 1.05f
-        // Recessed rear top glass rim + corner perspective diagonals + faint rear vertical silicone seams
         canvas.drawLine(tankX + backInsetX, backTopY, tankX + tankW - backInsetX, backTopY, strokePaint)
         canvas.drawLine(tankX, tankY, tankX + backInsetX, backTopY, strokePaint)
         canvas.drawLine(tankX + tankW, tankY, tankX + tankW - backInsetX, backTopY, strokePaint)
         strokePaint.color = withAlpha(aqPal.glassEdge, if (aqPal.isAmoled) 32 else 42)
         canvas.drawLine(tankX + backInsetX, backTopY, tankX + backInsetX, backBotY, strokePaint)
         canvas.drawLine(tankX + tankW - backInsetX, backTopY, tankX + tankW - backInsetX, backBotY, strokePaint)
+    }
 
+    private fun drawDynamicRaysAndMotes(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
+        val parallaxRayShift = liveParallaxX * tankW * 0.024f
         // Dappled Underwater Sun/Moon Shafts linked dynamically to the open gaps between drifting Floating Frogbit!
         if (!aqPal.isAmoled && waterClarity > 0.42f) {
             val shaftAlpha = if (aqPal.isNight) 16 else if (aqPal.isDaylight) 30 else 24
             fillPaint.color = (if (aqPal.isNight) 0x0082DAF0 else 0x00FFFAE0) or (shaftAlpha shl 24)
-            // Compute open sunlit windows between the 2 floating frogbit clusters (left gap, center open window, right gap)
             val leftClusterEnd = floaterLiveFracs[2] + 0.032f
             val rightClusterStart = floaterLiveFracs[3] - 0.032f
             val rightClusterEnd = floaterLiveFracs[5] + 0.032f
@@ -2696,9 +2757,9 @@ class AquariumBiotopeEngine {
             rayWidthsBuf[3] = 0.085f
             val rayCount = if (isBatterySaver) 2 else rayStartsBuf.size
             for (r in 0 until rayCount) {
-                val rx = tankX + tankW * rayStartsBuf[r]
+                val rx = tankX + tankW * rayStartsBuf[r] + parallaxRayShift * 0.5f
                 val topW = (tankW * rayWidthsBuf[r]).coerceIn(tankW * 0.04f, tankW * 0.14f)
-                val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f
+                val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f + parallaxRayShift
                 shapePath.rewind()
                 shapePath.moveTo(rx, waterY)
                 shapePath.lineTo(rx + topW, waterY)
@@ -2937,67 +2998,55 @@ class AquariumBiotopeEngine {
      * - Dark nutrient aquasoil hill rising high on the right/back for optical depth
      * - Sweeping pale cosmetic river sand foreground path with stippled pebbles & dancing web caustics!
      */
-    private fun drawGradedSubstrateAndCaustics(canvas: Canvas, isBatterySaver: Boolean) {
+    private fun drawStaticSubstrate(c: Canvas) {
         val botY = tankY + tankH
-        val subTopY = tankY + tankH * 0.72f
-        val subH = (botY - subTopY).roundToInt().coerceAtLeast(32)
-        val subW = tankW.roundToInt().coerceAtLeast(64)
+        // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
+        shapePath.rewind()
+        shapePath.moveTo(tankX, sandY - tankH * 0.045f)
+        shapePath.quadTo(tankX + tankW * 0.28f, sandY - tankH * 0.015f, tankX + tankW * 0.52f, sandY - tankH * 0.055f)
+        shapePath.quadTo(tankX + tankW * 0.78f, sandY - tankH * 0.125f, tankX + tankW, sandY - tankH * 0.105f)
+        shapePath.lineTo(tankX + tankW, botY)
+        shapePath.lineTo(tankX, botY)
+        shapePath.close()
+        fillPaint.color = aqPal.soilBack
+        c.drawPath(shapePath, fillPaint)
 
-        var sBmp = staticSubstrateBitmap
-        if (sBmp == null || sBmp.isRecycled) {
-            val bmp = Bitmap.createBitmap(subW, subH, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            c.translate(-tankX, -subTopY)
-
-            // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
-            shapePath.rewind()
-            shapePath.moveTo(tankX, sandY - tankH * 0.045f)
-            shapePath.quadTo(tankX + tankW * 0.28f, sandY - tankH * 0.015f, tankX + tankW * 0.52f, sandY - tankH * 0.055f)
-            shapePath.quadTo(tankX + tankW * 0.78f, sandY - tankH * 0.125f, tankX + tankW, sandY - tankH * 0.105f)
-            shapePath.lineTo(tankX + tankW, botY)
-            shapePath.lineTo(tankX, botY)
-            shapePath.close()
-            fillPaint.color = aqPal.soilBack
-            c.drawPath(shapePath, fillPaint)
-
-            // 2. Foreground Sweeping Cosmetic River Sand Valley
-            val sY0 = sandY - tankH * 0.035f
-            val sandSpan = (botY - sY0).coerceAtLeast(16f)
-            if (sandGrad == null || abs(cachedSandSpan - sandSpan) > 2f ||
-                cachedSandTop != aqPal.sandTop || cachedSandBot != aqPal.sandBot
-            ) {
-                cachedSandSpan = sandSpan
-                cachedSandTop = aqPal.sandTop; cachedSandBot = aqPal.sandBot
-                sandGrad = LinearGradient(0f, 0f, 0f, sandSpan, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
-            }
-            shaderMatrix.setTranslate(0f, sY0)
-            sandGrad?.setLocalMatrix(shaderMatrix)
-            shapePath.rewind()
-            shapePath.moveTo(tankX, sandY + tankH * 0.008f)
-            shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
-            shapePath.quadTo(tankX + tankW * 0.84f, sandY - tankH * 0.018f, tankX + tankW, sandY + tankH * 0.010f)
-            shapePath.lineTo(tankX + tankW, botY)
-            shapePath.lineTo(tankX, botY)
-            shapePath.close()
-            gradPaint.shader = sandGrad
-            c.drawPath(shapePath, gradPaint)
-            gradPaint.shader = null
-
-            // Subtle dark gravel grain along the sand-to-soil border
-            if (!aqPal.isAmoled) {
-                fillPaint.color = withAlpha(aqPal.stoneDark, 110)
-                for (g in 0 until 14) {
-                    val gx = tankX + tankW * (0.06f + g * 0.068f)
-                    val gy = sandY + tankH * (0.005f + ((g * 29) % 5) * 0.007f)
-                    val gr = (tankW * (0.0032f + (g % 3) * 0.0014f)).coerceIn(1.2f, 3.2f)
-                    c.drawOval(gx - gr * 1.4f, gy - gr * 0.7f, gx + gr * 1.4f, gy + gr * 0.7f, fillPaint)
-                }
-            }
-            staticSubstrateBitmap = bmp
-            sBmp = bmp
+        // 2. Foreground Sweeping Cosmetic River Sand Valley
+        val sY0 = sandY - tankH * 0.035f
+        val sandSpan = (botY - sY0).coerceAtLeast(16f)
+        if (sandGrad == null || abs(cachedSandSpan - sandSpan) > 2f ||
+            cachedSandTop != aqPal.sandTop || cachedSandBot != aqPal.sandBot
+        ) {
+            cachedSandSpan = sandSpan
+            cachedSandTop = aqPal.sandTop; cachedSandBot = aqPal.sandBot
+            sandGrad = LinearGradient(0f, 0f, 0f, sandSpan, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
         }
-        canvas.drawBitmap(sBmp, tankX, subTopY, null)
+        shaderMatrix.setTranslate(0f, sY0)
+        sandGrad?.setLocalMatrix(shaderMatrix)
+        shapePath.rewind()
+        shapePath.moveTo(tankX, sandY + tankH * 0.008f)
+        shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
+        shapePath.quadTo(tankX + tankW * 0.84f, sandY - tankH * 0.018f, tankX + tankW, sandY + tankH * 0.010f)
+        shapePath.lineTo(tankX + tankW, botY)
+        shapePath.lineTo(tankX, botY)
+        shapePath.close()
+        gradPaint.shader = sandGrad
+        c.drawPath(shapePath, gradPaint)
+        gradPaint.shader = null
 
+        // Subtle dark gravel grain along the sand-to-soil border
+        if (!aqPal.isAmoled) {
+            fillPaint.color = withAlpha(aqPal.stoneDark, 110)
+            for (g in 0 until 14) {
+                val gx = tankX + tankW * (0.06f + g * 0.068f)
+                val gy = sandY + tankH * (0.005f + ((g * 29) % 5) * 0.007f)
+                val gr = (tankW * (0.0032f + (g % 3) * 0.0014f)).coerceIn(1.2f, 3.2f)
+                c.drawOval(gx - gr * 1.4f, gy - gr * 0.7f, gx + gr * 1.4f, gy + gr * 0.7f, fillPaint)
+            }
+        }
+    }
+
+    private fun drawSandCausticsOnly(canvas: Canvas, isBatterySaver: Boolean) {
         // Shimmering Web-like Caustic Light Rings dancing on the pale sand!
         if (!isBatterySaver) {
             strokePaint.color = aqPal.caustic

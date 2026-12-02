@@ -681,7 +681,7 @@ class SettingsActivity : AppCompatActivity() {
             "school escapes ..... " + escapes.toString() + nl +
             "elder crown fish ... " + crowns.toString() + nl +
             "last pond event .... " + lastEv + nl +
-            "engine ............. hwc-scaled 0mb gpu · baked layers · 0% idle cpu"
+            "engine ............. hybrid 720p baked-layer · gpu blit · 0% idle cpu"
     }
 
     private fun updateSolarScrubberUi() {
