@@ -37,6 +37,7 @@ class AsciiPondView @JvmOverloads constructor(
     private var smoothedDt = 1f / 60f
     private var lastDragX = 0f
     private var lastDragEventMs = 0L
+    private var desiredRunning = false
     private var isRunning = false
     var previewHourOverride: Float? = null
     var onSpeciesRandomized: ((String, String) -> Unit)? = null
@@ -44,11 +45,7 @@ class AsciiPondView @JvmOverloads constructor(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!isRunning || visibility != VISIBLE || windowVisibility != VISIBLE) {
-                isRunning = false
-                tiltSensor.unregister()
-                return
-            }
+            if (!isRunning) return
             val targetFps = when (config.performanceMode) {
                 PerformanceMode.ECO -> 20
                 PerformanceMode.SMOOTH -> 60
@@ -171,20 +168,32 @@ class AsciiPondView @JvmOverloads constructor(
     }
 
     fun startAnimation() {
-        if (!isRunning) {
-            isRunning = true
-            lastVsyncNs = 0L
-            lastDrawVsyncNs = 0L
-            smoothedDt = 1f / 60f
-            pendingDt = 1f / 60f
-            syncSensorRegistration()
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
+        desiredRunning = true
+        maybeStartLoop()
     }
 
     fun stopAnimation() {
-        isRunning = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        desiredRunning = false
+        pauseLoop()
+    }
+
+    private fun maybeStartLoop() {
+        if (!desiredRunning || isRunning) return
+        if (!isAttachedToWindow || windowVisibility != VISIBLE) return
+        isRunning = true
+        lastVsyncNs = 0L
+        lastDrawVsyncNs = 0L
+        smoothedDt = 1f / 60f
+        pendingDt = 1f / 60f
+        syncSensorRegistration()
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun pauseLoop() {
+        if (isRunning) {
+            isRunning = false
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+        }
         tiltSensor.unregister()
     }
 
@@ -192,16 +201,23 @@ class AsciiPondView @JvmOverloads constructor(
         simulation.releaseCaches()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        maybeStartLoop()
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility != VISIBLE) {
-            stopAnimation()
+        if (visibility == VISIBLE) {
+            maybeStartLoop()
+        } else {
+            pauseLoop()
             releaseCaches()
         }
     }
 
     override fun onDetachedFromWindow() {
-        stopAnimation()
+        pauseLoop()
         releaseCaches()
         super.onDetachedFromWindow()
     }

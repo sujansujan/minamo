@@ -1392,7 +1392,7 @@
                     style="@style/AsciiText.Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="MINAMO v2.20.0"
+                    android:text="MINAMO v2.20.1"
                     android:textColor="@color/ascii_accent2" />
 
                 <TextView
