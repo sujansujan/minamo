@@ -232,7 +232,7 @@ class KoiPondWallpaperService : WallpaperService() {
         }
 
         private fun computeRenderDimensions(w: Int, h: Int) {
-            val maxW = 720
+            val maxW = 640
             if (w > maxW) {
                 val scale = maxW.toFloat() / w.toFloat()
                 renderWidth = ((w * scale).toInt() and 1.inv()).coerceAtLeast(320)

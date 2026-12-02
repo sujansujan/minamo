@@ -550,6 +550,7 @@ class AquariumBiotopeEngine {
     private var cachedBackdropW = 0
     private var cachedBackdropH = 0
     private var cachedBackdropTankY = -1
+    private var cachedBackdropClarity = -1
     private var cachedStaticW = 0
     private var cachedStaticH = 0
     private var cachedStaticPalHash = 0
@@ -575,17 +576,20 @@ class AquariumBiotopeEngine {
         return h
     }
 
-    private fun invalidateStaticLayersIfNeeded(w: Int, h: Int) {
+    private fun invalidateStaticLayersIfNeeded(w: Int, h: Int, waterClarity: Float) {
         val tw = tankW.roundToInt().coerceAtLeast(64)
         val th = tankH.roundToInt().coerceAtLeast(64)
         val ty = tankY.roundToInt()
+        val clarityKey = (waterClarity * 20f).roundToInt()
         val ph = computeStaticPalHash()
         if (cachedBackdropW != w || cachedBackdropH != h || cachedBackdropTankY != ty ||
+            cachedBackdropClarity != clarityKey ||
             cachedStaticW != tw || cachedStaticH != th || cachedStaticPalHash != ph
         ) {
             cachedBackdropW = w
             cachedBackdropH = h
             cachedBackdropTankY = ty
+            cachedBackdropClarity = clarityKey
             cachedStaticW = tw
             cachedStaticH = th
             cachedStaticPalHash = ph
@@ -899,13 +903,16 @@ class AquariumBiotopeEngine {
 
         val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
         resolveAquariumPalette(config, snapshot)
-        invalidateStaticLayersIfNeeded(w.roundToInt(), h.roundToInt())
+        invalidateStaticLayersIfNeeded(w.roundToInt(), h.roundToInt(), config.waterClarity)
 
         // 1. Physics Update
         updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
 
-        // 2. Single-Blit Pre-Baked Static Backdrop (Room + Halo + Shelf + Lamp + Water + Depth Vignette + Substrate!)
-        drawBakedBackdropAndDynamicLamp(canvas, w.roundToInt(), h.roundToInt(), config.enableBatteryLantern, isCharging)
+        // 2. Single-Blit Pre-Baked Static Backdrop (Room + Halo + Shelf + Lamp + Water + Sunbeams + Background Flora + Depth Vignette + Substrate + ADA Hardware!)
+        drawBakedBackdropAndDynamicLamp(
+            canvas, w.roundToInt(), h.roundToInt(),
+            config.waterClarity, isBatterySaver, config.enableBatteryLantern, isCharging
+        )
         if (catState != CatState.HIDDEN) {
             canvas.save()
             canvas.clipRect(0f, 0f, w, tankY + 2f)
@@ -917,10 +924,9 @@ class AquariumBiotopeEngine {
         canvas.save()
         canvas.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
 
-        // 3A. Dynamic Dappled Sun/Moon Rays, Floating Motes, Meniscus Reflections & Distant Canopy
-        drawDynamicRaysAndMotes(canvas, config.waterClarity, isBatterySaver)
+        // 3A. Dynamic Floating Motes & Underside Meniscus Reflections
+        drawWaterMotesOnly(canvas, isBatterySaver)
         drawUndersideMeniscusReflections(canvas, activeBettaCount)
-        drawBackgroundFlora(canvas, isBatterySaver)
 
         // 3B. Dancing Sand Caustics + Fish Cast Sand Shadows (Substrate itself is baked into fullBackdropBitmap!)
         drawSandCausticsOnly(canvas, isBatterySaver)
@@ -987,11 +993,10 @@ class AquariumBiotopeEngine {
             }
         }
 
-        // 3D. Floating Frogbit/Salvinia Canopy, Bubble Nest, Diffuser Bubbles, ADA Hardware & Meniscus
+        // 3D. Floating Frogbit/Salvinia Canopy, Bubble Nest, Diffuser Bubbles & Meniscus
         drawSandPuffs(canvas)
         drawFloatingCanopyAndBubbleNest(canvas)
         drawBubblesAndPellets(canvas)
-        drawAdaGlassHardware(canvas)
         drawMeniscusHighlight(canvas)
 
         canvas.restore()
@@ -2654,6 +2659,8 @@ class AquariumBiotopeEngine {
         canvas: Canvas,
         wInt: Int,
         hInt: Int,
+        waterClarity: Float,
+        isBatterySaver: Boolean,
         enableBatteryIndicator: Boolean,
         isCharging: Boolean
     ) {
@@ -2665,7 +2672,10 @@ class AquariumBiotopeEngine {
             c.save()
             c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
             drawStaticWaterAndSeams(c)
+            drawStaticRaysAndShade(c, waterClarity, isBatterySaver)
+            drawBackgroundFlora(c, isBatterySaver)
             drawStaticSubstrate(c)
+            drawAdaGlassHardware(c)
             drawInteriorDepthVignette(c)
             c.restore()
             fullBackdropBitmap = bmp
@@ -2738,15 +2748,14 @@ class AquariumBiotopeEngine {
         canvas.drawLine(tankX + tankW - backInsetX, backTopY, tankX + tankW - backInsetX, backBotY, strokePaint)
     }
 
-    private fun drawDynamicRaysAndMotes(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
-        val parallaxRayShift = liveParallaxX * tankW * 0.024f
-        // Dappled Underwater Sun/Moon Shafts linked dynamically to the open gaps between drifting Floating Frogbit!
+    private fun drawStaticRaysAndShade(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
+        // Dappled Underwater Sun/Moon Shafts baked into backdrop (zero per-frame 500k px alpha overdraw!)
         if (!aqPal.isAmoled && waterClarity > 0.42f) {
             val shaftAlpha = if (aqPal.isNight) 16 else if (aqPal.isDaylight) 30 else 24
             fillPaint.color = (if (aqPal.isNight) 0x0082DAF0 else 0x00FFFAE0) or (shaftAlpha shl 24)
-            val leftClusterEnd = floaterLiveFracs[2] + 0.032f
-            val rightClusterStart = floaterLiveFracs[3] - 0.032f
-            val rightClusterEnd = floaterLiveFracs[5] + 0.032f
+            val leftClusterEnd = floaterBaseFracs[2] + 0.032f
+            val rightClusterStart = floaterBaseFracs[3] - 0.032f
+            val rightClusterEnd = floaterBaseFracs[5] + 0.032f
             rayStartsBuf[0] = 0.06f
             rayStartsBuf[1] = leftClusterEnd
             rayStartsBuf[2] = (leftClusterEnd + rightClusterStart) * 0.5f
@@ -2757,9 +2766,9 @@ class AquariumBiotopeEngine {
             rayWidthsBuf[3] = 0.085f
             val rayCount = if (isBatterySaver) 2 else rayStartsBuf.size
             for (r in 0 until rayCount) {
-                val rx = tankX + tankW * rayStartsBuf[r] + parallaxRayShift * 0.5f
+                val rx = tankX + tankW * rayStartsBuf[r]
                 val topW = (tankW * rayWidthsBuf[r]).coerceIn(tankW * 0.04f, tankW * 0.14f)
-                val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f + parallaxRayShift
+                val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f
                 shapePath.rewind()
                 shapePath.moveTo(rx, waterY)
                 shapePath.lineTo(rx + topW, waterY)
@@ -2770,13 +2779,16 @@ class AquariumBiotopeEngine {
             }
             // Subtle shaded bands directly beneath the two dense floating Frogbit canopies!
             fillPaint.color = 0x16000000
-            val sh1L = tankX + tankW * (floaterLiveFracs[0] - 0.02f)
-            val sh1R = tankX + tankW * (floaterLiveFracs[2] + 0.02f)
+            val sh1L = tankX + tankW * (floaterBaseFracs[0] - 0.02f)
+            val sh1R = tankX + tankW * (floaterBaseFracs[2] + 0.02f)
             canvas.drawRect(sh1L, waterY, sh1R, sandY, fillPaint)
-            val sh2L = tankX + tankW * (floaterLiveFracs[3] - 0.02f)
-            val sh2R = tankX + tankW * (floaterLiveFracs[5] + 0.02f)
+            val sh2L = tankX + tankW * (floaterBaseFracs[3] - 0.02f)
+            val sh2R = tankX + tankW * (floaterBaseFracs[5] + 0.02f)
             canvas.drawRect(sh2L, waterY, sh2R, sandY, fillPaint)
         }
+    }
+
+    private fun drawWaterMotesOnly(canvas: Canvas, isBatterySaver: Boolean) {
 
         if (!isBatterySaver) {
             fillPaint.color = aqPal.moteColor
