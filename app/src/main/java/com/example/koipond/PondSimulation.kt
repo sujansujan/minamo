@@ -544,11 +544,18 @@ class PondSimulation {
     private val aquariumEngineLazy = lazy(LazyThreadSafetyMode.NONE) { AquariumBiotopeEngine() }
     private val aquariumEngine: AquariumBiotopeEngine
         get() = aquariumEngineLazy.value
+    private val vivariumEngineLazy = lazy(LazyThreadSafetyMode.NONE) { VivariumBiotopeEngine() }
+    private val vivariumEngine: VivariumBiotopeEngine
+        get() = vivariumEngineLazy.value
 
     val activeAquariumSummary: String
         get() = aquariumEngine.activeCommunitySummary
 
+    val activeVivariumSummary: String
+        get() = vivariumEngine.activeCommunitySummary
+
     fun summonAquariumCatNow(): String = aquariumEngine.summonCatVisitNow()
+    fun summonVivariumFrogNow(): String = vivariumEngine.summonFrogNow()
 
     /** Frees all cached native shaders & offscreen radial bitmaps when hidden or on memory trim. */
     fun releaseCaches() {
@@ -560,6 +567,9 @@ class PondSimulation {
         cachedGradSplitRow = -1
         if (aquariumEngineLazy.isInitialized()) {
             aquariumEngine.releaseCaches()
+        }
+        if (vivariumEngineLazy.isInitialized()) {
+            vivariumEngine.releaseCaches()
         }
     }
 
@@ -691,6 +701,9 @@ class PondSimulation {
         unlockSeedCounter++
         if (aquariumEngineLazy.isInitialized()) {
             aquariumEngine.randomizeMorphs(seed xor unlockSeedCounter)
+        }
+        if (vivariumEngineLazy.isInitialized()) {
+            vivariumEngine.randomizeMorphs(seed xor unlockSeedCounter)
         }
         val rand = Random(seed xor (unlockSeedCounter * 0x9E3779B97F4A7C15UL.toLong()))
 
@@ -1000,6 +1013,10 @@ class PondSimulation {
             aquariumEngine.onTouch(screenX, screenY)
             return
         }
+        if (lastSceneBiome == SceneBiome.VIVARIUM) {
+            vivariumEngine.onTouch(screenX, screenY)
+            return
+        }
         val c = (screenX / cellWidthPx).coerceIn(2f, (gridCols - 3).toFloat())
         val r = (screenY / cellHeightPx).coerceIn(2f, (gridRows - 4).toFloat())
 
@@ -1093,6 +1110,10 @@ class PondSimulation {
             aquariumEngine.onLongPress(screenX, screenY)
             return
         }
+        if (lastSceneBiome == SceneBiome.VIVARIUM) {
+            vivariumEngine.onLongPress(screenX, screenY)
+            return
+        }
         val c = (screenX / cellWidthPx).coerceIn(4f, (gridCols - 5).toFloat())
         val r = (screenY / cellHeightPx).coerceIn(2f, (gridRows - 4).toFloat())
         injectSurfaceRipple(c, 5.4f)
@@ -1117,6 +1138,10 @@ class PondSimulation {
     fun onDrag(screenX: Float, screenY: Float, deltaX: Float = 0f) {
         if (lastSceneBiome == SceneBiome.AQUARIUM) {
             aquariumEngine.onDrag(screenX, screenY, deltaX)
+            return
+        }
+        if (lastSceneBiome == SceneBiome.VIVARIUM) {
+            vivariumEngine.onDrag(screenX, screenY, deltaX)
             return
         }
         val c = (screenX / cellWidthPx).coerceIn(2f, (gridCols - 3).toFloat())
@@ -1189,6 +1214,9 @@ class PondSimulation {
         if (prevBiome == SceneBiome.AQUARIUM && config.sceneBiome != SceneBiome.AQUARIUM && aquariumEngineLazy.isInitialized()) {
             aquariumEngine.releaseCaches()
         }
+        if (prevBiome == SceneBiome.VIVARIUM && config.sceneBiome != SceneBiome.VIVARIUM && vivariumEngineLazy.isInitialized()) {
+            vivariumEngine.releaseCaches()
+        }
         if (config.sceneBiome == SceneBiome.AQUARIUM) {
             if (prevBiome != SceneBiome.AQUARIUM) {
                 skyGradientPaint.shader = null
@@ -1210,6 +1238,29 @@ class PondSimulation {
                 isCharging = isCharging
             )
             hasHighMotionActivity = aquariumEngine.isHighMotion
+            return
+        }
+        if (config.sceneBiome == SceneBiome.VIVARIUM) {
+            if (prevBiome != SceneBiome.VIVARIUM) {
+                skyGradientPaint.shader = null
+                waterGradientPaint.shader = null
+                skyGradShader = null
+                waterGradShader = null
+                cachedSkySplitRow = -1
+                cachedGradSplitRow = -1
+            }
+            vivariumEngine.updateAndRender(
+                canvas = canvas,
+                dt = clampedDt,
+                config = config,
+                snapshot = snapshot,
+                parallaxX = parallaxX,
+                parallaxY = parallaxY,
+                isBatterySaver = isBatterySaver,
+                isWallpaperMode = isWallpaperMode,
+                isCharging = isCharging
+            )
+            hasHighMotionActivity = vivariumEngine.isHighMotion
             return
         }
         val pal = snapshot.colors
