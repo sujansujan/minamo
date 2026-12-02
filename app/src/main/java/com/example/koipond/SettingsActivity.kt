@@ -181,13 +181,30 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        asciiPondView.startAnimation()
+        if (activeTab == 1) {
+            asciiPondView.startAnimation()
+        } else {
+            asciiPondView.stopAnimation()
+        }
         refreshUi()
     }
 
     override fun onPause() {
         asciiPondView.stopAnimation()
         super.onPause()
+    }
+
+    override fun onStop() {
+        asciiPondView.stopAnimation()
+        asciiPondView.releaseCaches()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        asciiPondView.stopAnimation()
+        asciiPondView.releaseCaches()
+        super.onDestroy()
     }
 
     private fun bindViews() {
@@ -620,6 +637,12 @@ class SettingsActivity : AppCompatActivity() {
         screenSettings.visibility = if (tab == 2) View.VISIBLE else View.GONE
         screenAbout.visibility = if (tab == 3) View.VISIBLE else View.GONE
 
+        if (tab == 1) {
+            asciiPondView.startAnimation()
+        } else {
+            asciiPondView.stopAnimation()
+        }
+
         textHeaderPath.text = when (tab) {
             1 -> "~/minamo/pond"
             2 -> "~/minamo/settings"
@@ -658,7 +681,7 @@ class SettingsActivity : AppCompatActivity() {
             "school escapes ..... " + escapes.toString() + nl +
             "elder crown fish ... " + crowns.toString() + nl +
             "last pond event .... " + lastEv + nl +
-            "engine ............. vsync-locked smooth wing & spine physics"
+            "engine ............. isolated low-ram wallpaper · 0% hidden cpu"
     }
 
     private fun updateSolarScrubberUi() {
@@ -824,7 +847,7 @@ class SettingsActivity : AppCompatActivity() {
         stylePill(btnThemeDark, currentConfig.themeMode == ThemeMode.DARK, "Dark theme polarity")
 
         // Card 4: Motion & Battery
-        stylePill(btnPerfEco, currentConfig.performanceMode == PerformanceMode.ECO, "Eco 20fps")
+        stylePill(btnPerfEco, currentConfig.performanceMode == PerformanceMode.ECO, "Eco 15fps")
         stylePill(btnPerfBalanced, currentConfig.performanceMode == PerformanceMode.BALANCED, "Balanced frame rate")
         stylePill(btnPerfSmooth, currentConfig.performanceMode == PerformanceMode.SMOOTH, "Smooth 60fps")
         styleToggle(textGyroSwitch, findViewById(R.id.rowGyroSwitch), currentConfig.enableGyro, "3D tilt parallax")

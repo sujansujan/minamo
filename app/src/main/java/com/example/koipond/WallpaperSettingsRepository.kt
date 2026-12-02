@@ -1,8 +1,13 @@
 package com.example.koipond
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Properties
 
 enum class ThemeMode(val id: Int, val label: String) {
     SOLAR(3, "solar"),
@@ -84,14 +89,14 @@ enum class GridDensity(val id: Int, val label: String, val targetCols: Int) {
 }
 
 /**
- * Unified performance & battery profile (VSync-aligned divisors for zero stutter):
- * - ECO: 20fps cap (1:3 VSync), reduced ambient particles, tilt sensor off
- * - BALANCED: adaptive 30fps calm / 60fps active (exact 1:2 / 1:1 VSync), auto-drops to 20fps under Battery Saver / <15% / thermal warm
- * - SMOOTH: steady 60fps VSync-locked, still safely throttles under thermal/low-battery
+ * Unified performance & battery profile (battery-first pacing for ultra-low CPU):
+ * - ECO: 15fps cap, reduced ambient particles, tilt sensor off
+ * - BALANCED: adaptive 24fps calm / 30fps active, auto-drops to 15fps under Battery Saver / <15% / thermal warm
+ * - SMOOTH: adaptive 30fps calm / 60fps active, safely throttles under thermal/low-battery
  */
 enum class PerformanceMode(val id: Int, val label: String, val maxFps: Int) {
-    ECO(1, "eco", 20),
-    BALANCED(0, "balanced", 60),
+    ECO(1, "eco", 15),
+    BALANCED(0, "balanced", 30),
     SMOOTH(2, "smooth", 60);
 
     companion object {
@@ -120,8 +125,96 @@ data class WallpaperConfig(
 
 class WallpaperSettingsRepository(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val ipcConfigFile = File(appContext.filesDir, "minamo_ipc_config.properties")
+    private val ipcTelemetryFile = File(appContext.filesDir, "minamo_ipc_telemetry.properties")
+
+    private fun readPropertiesSafe(file: File): Properties? {
+        if (!file.exists()) return null
+        return try {
+            Properties().also { props ->
+                FileInputStream(file).use { fis -> props.load(fis) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun writePropertiesAtomic(file: File, props: Properties) {
+        try {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            FileOutputStream(tmp).use { fos -> props.store(fos, null) }
+            if (!tmp.renameTo(file)) {
+                FileOutputStream(file).use { fos -> props.store(fos, null) }
+                tmp.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun notifyWallpaperProcess() {
+        try {
+            val intent = Intent(ACTION_CONFIG_CHANGED).setPackage(appContext.packageName)
+            appContext.sendBroadcast(intent)
+        } catch (_: Throwable) {}
+    }
+
+    private fun writeIpcConfig(config: WallpaperConfig, quickTileSeq: Int) {
+        val props = Properties()
+        props.setProperty(KEY_SCENE_BIOME, config.sceneBiome.id.toString())
+        props.setProperty(KEY_THEME_MODE, config.themeMode.id.toString())
+        props.setProperty(KEY_PALETTE_FAMILY, config.paletteFamily.id.toString())
+        props.setProperty(KEY_TIME_CYCLE, config.timeCycleMode.id.toString())
+        props.setProperty(KEY_WEATHER_MODE, config.weatherMode.id.toString())
+        props.setProperty(KEY_WATERLINE_PCT, config.waterlinePercent.coerceIn(25, 65).toString())
+        props.setProperty(KEY_FISH_COUNT, config.heroFishCount.coerceIn(2, 9).toString())
+        props.setProperty(KEY_WATER_CLARITY, config.waterClarity.coerceIn(0.35f, 1.0f).toString())
+        props.setProperty(KEY_GRID_DENSITY, config.gridDensity.id.toString())
+        props.setProperty(KEY_PERFORMANCE_MODE, config.performanceMode.id.toString())
+        props.setProperty(KEY_ENABLE_GYRO, config.enableGyro.toString())
+        props.setProperty(KEY_BATTERY_LANTERN, config.enableBatteryLantern.toString())
+        props.setProperty(KEY_HUNT_MODE, config.huntMode.id.toString())
+        props.setProperty(KEY_ENABLE_BOTTOM_FEEDERS, config.enableBottomFeeders.toString())
+        props.setProperty(KEY_ENABLE_CAT_VISITOR, config.enableCatVisitor.toString())
+        props.setProperty(KEY_CALM_ICON_MODE, config.calmIconMode.toString())
+        props.setProperty(KEY_QUICK_TILE_SEQ, quickTileSeq.toString())
+        writePropertiesAtomic(ipcConfigFile, props)
+    }
+
+    /**
+     * Reads the freshest config directly from disk (safe across `:wallpaper` and main UI processes).
+     * Falls back seamlessly to SharedPreferences on first run after upgrading.
+     */
+    fun loadConfigFromDisk(): WallpaperConfig {
+        val props = readPropertiesSafe(ipcConfigFile) ?: return loadConfig()
+        fun intProp(k: String, def: Int): Int = props.getProperty(k)?.toIntOrNull() ?: def
+        fun floatProp(k: String, def: Float): Float = props.getProperty(k)?.toFloatOrNull() ?: def
+        fun boolProp(k: String, def: Boolean): Boolean = props.getProperty(k)?.toBooleanStrictOrNull() ?: def
+        return WallpaperConfig(
+            sceneBiome = SceneBiome.fromId(intProp(KEY_SCENE_BIOME, SceneBiome.OCEAN.id)),
+            themeMode = ThemeMode.fromId(intProp(KEY_THEME_MODE, ThemeMode.SOLAR.id)),
+            paletteFamily = PaletteFamily.fromId(intProp(KEY_PALETTE_FAMILY, PaletteFamily.LAGOON.id)),
+            timeCycleMode = TimeCycleMode.fromId(intProp(KEY_TIME_CYCLE, TimeCycleMode.AUTO_REALTIME.id)),
+            weatherMode = WeatherMode.fromId(intProp(KEY_WEATHER_MODE, WeatherMode.AUTO.id)),
+            waterlinePercent = intProp(KEY_WATERLINE_PCT, 36).coerceIn(25, 65),
+            heroFishCount = intProp(KEY_FISH_COUNT, 6).coerceIn(2, 9),
+            waterClarity = floatProp(KEY_WATER_CLARITY, 0.85f).coerceIn(0.35f, 1.0f),
+            gridDensity = GridDensity.fromId(intProp(KEY_GRID_DENSITY, GridDensity.BALANCED.id)),
+            performanceMode = PerformanceMode.fromId(intProp(KEY_PERFORMANCE_MODE, PerformanceMode.BALANCED.id)),
+            enableGyro = boolProp(KEY_ENABLE_GYRO, true),
+            enableBatteryLantern = boolProp(KEY_BATTERY_LANTERN, true),
+            huntMode = HuntMode.fromId(intProp(KEY_HUNT_MODE, HuntMode.NATURAL.id)),
+            enableBottomFeeders = boolProp(KEY_ENABLE_BOTTOM_FEEDERS, true),
+            enableCatVisitor = boolProp(KEY_ENABLE_CAT_VISITOR, true),
+            calmIconMode = boolProp(KEY_CALM_ICON_MODE, false)
+        )
+    }
+
+    fun getQuickTileCommandSeqFromDisk(): Int {
+        val props = readPropertiesSafe(ipcConfigFile)
+        return props?.getProperty(KEY_QUICK_TILE_SEQ)?.toIntOrNull() ?: prefs.getInt(KEY_QUICK_TILE_SEQ, 0)
+    }
 
     fun loadConfig(): WallpaperConfig {
         val rawHunt = HuntMode.fromId(prefs.getInt(KEY_HUNT_MODE, HuntMode.NATURAL.id))
@@ -199,6 +292,8 @@ class WallpaperSettingsRepository(context: Context) {
             .putBoolean(p + KEY_CALM_ICON_MODE, config.calmIconMode)
             .remove(KEY_LEGACY_ENABLE_PREDATORS)
             .apply()
+        writeIpcConfig(config, getQuickTileCommandSeqFromDisk())
+        notifyWallpaperProcess()
     }
 
     /**
@@ -275,12 +370,14 @@ class WallpaperSettingsRepository(context: Context) {
     private fun scenePrefix(biome: SceneBiome): String = "scene_" + biome.id.toString() + "_"
 
     fun triggerQuickTileCommand(): Int {
-        val nextSeq = prefs.getInt(KEY_QUICK_TILE_SEQ, 0) + 1
+        val nextSeq = getQuickTileCommandSeqFromDisk() + 1
         prefs.edit().putInt(KEY_QUICK_TILE_SEQ, nextSeq).apply()
+        writeIpcConfig(loadConfig(), nextSeq)
+        notifyWallpaperProcess()
         return nextSeq
     }
 
-    fun getQuickTileCommandSeq(): Int = prefs.getInt(KEY_QUICK_TILE_SEQ, 0)
+    fun getQuickTileCommandSeq(): Int = getQuickTileCommandSeqFromDisk()
 
     fun recordCatchEvent(predatorName: String, preyName: String) {
         flushTelemetryBatch(1, 0, 0, "! " + predatorName + " caught " + preyName)
@@ -301,35 +398,62 @@ class WallpaperSettingsRepository(context: Context) {
         lastEvent: String?
     ) {
         if (deltaCatches == 0 && deltaEscapes == 0 && deltaCrowns == 0 && lastEvent == null) return
-        val editor = prefs.edit()
-        if (deltaCatches > 0) {
-            editor.putInt(KEY_STAT_CATCHES, prefs.getInt(KEY_STAT_CATCHES, 0) + deltaCatches)
-        }
-        if (deltaEscapes > 0) {
-            editor.putInt(KEY_STAT_ESCAPES, prefs.getInt(KEY_STAT_ESCAPES, 0) + deltaEscapes)
-        }
-        if (deltaCrowns > 0) {
-            editor.putInt(KEY_STAT_CROWNS, prefs.getInt(KEY_STAT_CROWNS, 0) + deltaCrowns)
-        }
-        if (lastEvent != null) {
-            editor.putString(KEY_LAST_EVENT, lastEvent)
-        }
-        editor.apply()
-    }
+        val props = readPropertiesSafe(ipcTelemetryFile) ?: Properties()
+        val catches = (props.getProperty(KEY_STAT_CATCHES)?.toIntOrNull() ?: prefs.getInt(KEY_STAT_CATCHES, 0)) + deltaCatches
+        val escapes = (props.getProperty(KEY_STAT_ESCAPES)?.toIntOrNull() ?: prefs.getInt(KEY_STAT_ESCAPES, 0)) + deltaEscapes
+        val crowns = (props.getProperty(KEY_STAT_CROWNS)?.toIntOrNull() ?: prefs.getInt(KEY_STAT_CROWNS, 0)) + deltaCrowns
+        val legendaries = props.getProperty(KEY_STAT_LEGENDARIES)?.toIntOrNull() ?: prefs.getInt(KEY_STAT_LEGENDARIES, 0)
+        val ev = lastEvent ?: props.getProperty(KEY_LAST_EVENT) ?: prefs.getString(KEY_LAST_EVENT, "ok: calm waters") ?: "ok: calm waters"
 
-    fun recordLegendarySighting(legendaryName: String) {
-        val count = prefs.getInt(KEY_STAT_LEGENDARIES, 0) + 1
+        props.setProperty(KEY_STAT_CATCHES, catches.toString())
+        props.setProperty(KEY_STAT_ESCAPES, escapes.toString())
+        props.setProperty(KEY_STAT_CROWNS, crowns.toString())
+        props.setProperty(KEY_STAT_LEGENDARIES, legendaries.toString())
+        props.setProperty(KEY_LAST_EVENT, ev)
+        writePropertiesAtomic(ipcTelemetryFile, props)
+
         prefs.edit()
-            .putInt(KEY_STAT_LEGENDARIES, count)
-            .putString(KEY_LAST_EVENT, "★ rare legendary: " + legendaryName + "!")
+            .putInt(KEY_STAT_CATCHES, catches)
+            .putInt(KEY_STAT_ESCAPES, escapes)
+            .putInt(KEY_STAT_CROWNS, crowns)
+            .putString(KEY_LAST_EVENT, ev)
             .apply()
     }
 
-    fun getTotalLegendaries(): Int = prefs.getInt(KEY_STAT_LEGENDARIES, 0)
-    fun getTotalCatches(): Int = prefs.getInt(KEY_STAT_CATCHES, 0)
-    fun getTotalEscapes(): Int = prefs.getInt(KEY_STAT_ESCAPES, 0)
-    fun getTotalCrowns(): Int = prefs.getInt(KEY_STAT_CROWNS, 0)
-    fun getLastEvent(): String = prefs.getString(KEY_LAST_EVENT, "ok: calm waters") ?: "ok: calm waters"
+    fun recordLegendarySighting(legendaryName: String) {
+        val props = readPropertiesSafe(ipcTelemetryFile) ?: Properties()
+        val count = (props.getProperty(KEY_STAT_LEGENDARIES)?.toIntOrNull() ?: prefs.getInt(KEY_STAT_LEGENDARIES, 0)) + 1
+        val ev = "★ rare legendary: " + legendaryName + "!"
+        props.setProperty(KEY_STAT_LEGENDARIES, count.toString())
+        props.setProperty(KEY_LAST_EVENT, ev)
+        writePropertiesAtomic(ipcTelemetryFile, props)
+
+        prefs.edit()
+            .putInt(KEY_STAT_LEGENDARIES, count)
+            .putString(KEY_LAST_EVENT, ev)
+            .apply()
+    }
+
+    fun getTotalLegendaries(): Int =
+        readPropertiesSafe(ipcTelemetryFile)?.getProperty(KEY_STAT_LEGENDARIES)?.toIntOrNull()
+            ?: prefs.getInt(KEY_STAT_LEGENDARIES, 0)
+
+    fun getTotalCatches(): Int =
+        readPropertiesSafe(ipcTelemetryFile)?.getProperty(KEY_STAT_CATCHES)?.toIntOrNull()
+            ?: prefs.getInt(KEY_STAT_CATCHES, 0)
+
+    fun getTotalEscapes(): Int =
+        readPropertiesSafe(ipcTelemetryFile)?.getProperty(KEY_STAT_ESCAPES)?.toIntOrNull()
+            ?: prefs.getInt(KEY_STAT_ESCAPES, 0)
+
+    fun getTotalCrowns(): Int =
+        readPropertiesSafe(ipcTelemetryFile)?.getProperty(KEY_STAT_CROWNS)?.toIntOrNull()
+            ?: prefs.getInt(KEY_STAT_CROWNS, 0)
+
+    fun getLastEvent(): String =
+        readPropertiesSafe(ipcTelemetryFile)?.getProperty(KEY_LAST_EVENT)
+            ?: prefs.getString(KEY_LAST_EVENT, "ok: calm waters")
+            ?: "ok: calm waters"
 
     fun applyAppNightMode(themeMode: ThemeMode, timeCycleMode: TimeCycleMode = TimeCycleMode.AUTO_REALTIME) {
         val mode = when (themeMode) {
@@ -358,6 +482,7 @@ class WallpaperSettingsRepository(context: Context) {
     }
 
     companion object {
+        const val ACTION_CONFIG_CHANGED = "com.example.koipond.ACTION_CONFIG_CHANGED"
         const val PREFS_NAME = "minamo_ascii_prefs"
         const val KEY_SCENE_BIOME = "scene_biome"
         const val KEY_THEME_MODE = "theme_mode"

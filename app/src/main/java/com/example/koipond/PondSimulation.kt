@@ -3,6 +3,7 @@ package com.example.koipond
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -490,13 +491,16 @@ class PondSimulation {
     private var schoolFlowDir = 1f
     private var schoolTargetTimer = 4f
 
-    // Cached sky & underwater LinearGradients (2 drawRects total instead of ~100 per-row drawRects/frame!)
+    // Cached sky & underwater LinearGradients (parallax-invariant via Matrix translate, zero per-tilt allocations!)
+    private val gradMatrix = Matrix()
     private val skyGradientPaint = Paint()
+    private var skyGradShader: LinearGradient? = null
     private var cachedSkySplitRow = -1
     private var cachedSkyTopColor = 0
     private var cachedSkyHorizonColor = 0
 
     private val waterGradientPaint = Paint()
+    private var waterGradShader: LinearGradient? = null
     private var cachedGradSplitRow = -1
     private var cachedGradHeight = -1
     private var cachedGradTopColor = 0
@@ -535,14 +539,29 @@ class PondSimulation {
         isSubpixelText = true
     }
     private val bgPaint = Paint()
-    private val creatureRenderer = MarineCreatureRenderer()
-    private val sceneRenderer = OceanSceneRenderer()
-    private val aquariumEngine = AquariumBiotopeEngine()
+    private val creatureRenderer by lazy(LazyThreadSafetyMode.NONE) { MarineCreatureRenderer() }
+    private val sceneRenderer by lazy(LazyThreadSafetyMode.NONE) { OceanSceneRenderer() }
+    private val aquariumEngineLazy = lazy(LazyThreadSafetyMode.NONE) { AquariumBiotopeEngine() }
+    private val aquariumEngine: AquariumBiotopeEngine
+        get() = aquariumEngineLazy.value
 
     val activeAquariumSummary: String
         get() = aquariumEngine.activeCommunitySummary
 
     fun summonAquariumCatNow(): String = aquariumEngine.summonCatVisitNow()
+
+    /** Frees all cached native shaders & offscreen radial bitmaps when hidden or on memory trim. */
+    fun releaseCaches() {
+        skyGradientPaint.shader = null
+        waterGradientPaint.shader = null
+        skyGradShader = null
+        waterGradShader = null
+        cachedSkySplitRow = -1
+        cachedGradSplitRow = -1
+        if (aquariumEngineLazy.isInitialized()) {
+            aquariumEngine.releaseCaches()
+        }
+    }
 
     // Unified Zero-Allocation Depth-Sorted Draw Queue (Painter's Algorithm across ALL creatures & 3D flora!)
     // Kind: 0=Fish, 1=OceanVisitorMember, 2=BottomFeeder, 3=NightJellyfish, 4=Legendary, 5=Predator, 6=Kelp, 7=CoralOutcrop
@@ -670,7 +689,9 @@ class PondSimulation {
 
     fun randomizeEcosystemOnUnlock(seed: Long = System.nanoTime(), preserveElderCrown: Boolean = false) {
         unlockSeedCounter++
-        aquariumEngine.randomizeMorphs(seed xor unlockSeedCounter)
+        if (aquariumEngineLazy.isInitialized()) {
+            aquariumEngine.randomizeMorphs(seed xor unlockSeedCounter)
+        }
         val rand = Random(seed xor (unlockSeedCounter * 0x9E3779B97F4A7C15UL.toLong()))
 
         // Build a diverse shuffled pool so every hero slot shows a genuinely varied ocean cast!
@@ -1163,8 +1184,20 @@ class PondSimulation {
             overrideHour = previewHourOverride
         )
         lastResolvedSnapshot = snapshot
+        val prevBiome = lastSceneBiome
         lastSceneBiome = config.sceneBiome
+        if (prevBiome == SceneBiome.AQUARIUM && config.sceneBiome != SceneBiome.AQUARIUM && aquariumEngineLazy.isInitialized()) {
+            aquariumEngine.releaseCaches()
+        }
         if (config.sceneBiome == SceneBiome.AQUARIUM) {
+            if (prevBiome != SceneBiome.AQUARIUM) {
+                skyGradientPaint.shader = null
+                waterGradientPaint.shader = null
+                skyGradShader = null
+                waterGradShader = null
+                cachedSkySplitRow = -1
+                cachedGradSplitRow = -1
+            }
             aquariumEngine.updateAndRender(
                 canvas = canvas,
                 dt = clampedDt,
@@ -1213,47 +1246,59 @@ class PondSimulation {
             bgPaint.color = 0xFF000000.toInt()
             canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), bgPaint)
         } else {
+            val baseSplitPx = waterlineRow * cellHeightPx
             val splitPx = splitRow * cellHeightPx
-            // Cached 1-call Sky LinearGradient (soft horizon glow at dawn/dusk/noon/night!)
-            if (cachedSkySplitRow != splitRow ||
+            val shiftPx = splitPx - baseSplitPx
+            // Cached 1-call Sky LinearGradient (parallax-invariant via Matrix translate — zero per-tilt shader allocs!)
+            if (skyGradShader == null ||
+                cachedSkySplitRow != waterlineRow ||
                 cachedSkyTopColor != pal.skyBg ||
                 cachedSkyHorizonColor != pal.skyHorizonBg
             ) {
-                cachedSkySplitRow = splitRow
+                cachedSkySplitRow = waterlineRow
                 cachedSkyTopColor = pal.skyBg
                 cachedSkyHorizonColor = pal.skyHorizonBg
                 val midSky = TimeOfDayPalette.lerpColor(pal.skyBg, pal.skyHorizonBg, 0.35f)
-                skyGradientPaint.shader = LinearGradient(
+                val s = LinearGradient(
                     0f, 0f,
-                    0f, splitPx.coerceAtLeast(1f),
+                    0f, baseSplitPx.coerceAtLeast(1f),
                     intArrayOf(pal.skyBg, midSky, pal.skyHorizonBg),
                     floatArrayOf(0f, 0.65f, 1.0f),
                     Shader.TileMode.CLAMP
                 )
+                skyGradShader = s
+                skyGradientPaint.shader = s
             }
+            gradMatrix.setTranslate(0f, shiftPx)
+            skyGradShader?.setLocalMatrix(gradMatrix)
             canvas.drawRect(0f, 0f, canvas.width.toFloat(), splitPx, skyGradientPaint)
 
-            if (cachedGradSplitRow != splitRow ||
+            if (waterGradShader == null ||
+                cachedGradSplitRow != waterlineRow ||
                 cachedGradHeight != canvas.height ||
                 cachedGradTopColor != pal.waterBgTop ||
                 cachedGradDeepColor != pal.waterBgDeep ||
                 cachedGradMeniscusColor != pal.meniscusWaveFg
             ) {
-                cachedGradSplitRow = splitRow
+                cachedGradSplitRow = waterlineRow
                 cachedGradHeight = canvas.height
                 cachedGradTopColor = pal.waterBgTop
                 cachedGradDeepColor = pal.waterBgDeep
                 cachedGradMeniscusColor = pal.meniscusWaveFg
                 val meniscusGlow = TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.meniscusWaveFg, 0.20f)
                 val midWater = TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.waterBgDeep, 0.58f)
-                waterGradientPaint.shader = LinearGradient(
-                    0f, splitPx,
-                    0f, canvas.height.toFloat().coerceAtLeast(splitPx + 1f),
+                val w = LinearGradient(
+                    0f, 0f,
+                    0f, (canvas.height.toFloat() - baseSplitPx).coerceAtLeast(1f),
                     intArrayOf(meniscusGlow, pal.waterBgTop, midWater, pal.waterBgDeep),
                     floatArrayOf(0f, 0.05f, 0.45f, 1.0f),
                     Shader.TileMode.CLAMP
                 )
+                waterGradShader = w
+                waterGradientPaint.shader = w
             }
+            gradMatrix.setTranslate(0f, splitPx)
+            waterGradShader?.setLocalMatrix(gradMatrix)
             canvas.drawRect(0f, splitPx, canvas.width.toFloat(), canvas.height.toFloat(), waterGradientPaint)
         }
 

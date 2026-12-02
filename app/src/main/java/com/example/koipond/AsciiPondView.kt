@@ -44,15 +44,22 @@ class AsciiPondView @JvmOverloads constructor(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!isRunning) return
-            // Preview runs at VSync-aligned 60fps in BALANCED/SMOOTH and 20fps (exact 1:3) in ECO for zero stutter!
-            val targetFps = if (config.performanceMode == PerformanceMode.ECO) 20 else 60
+            if (!isRunning || visibility != VISIBLE || windowVisibility != VISIBLE) {
+                isRunning = false
+                tiltSensor.unregister()
+                return
+            }
+            val targetFps = when (config.performanceMode) {
+                PerformanceMode.ECO -> 15
+                PerformanceMode.SMOOTH -> 60
+                PerformanceMode.BALANCED -> 30
+            }
             val minIntervalNs = 1_000_000_000L / targetFps
             if (lastDrawVsyncNs == 0L || frameTimeNanos - lastDrawVsyncNs >= minIntervalNs - 2_500_000L) {
                 val rawDt = if (lastDrawVsyncNs == 0L) {
                     1f / targetFps.toFloat()
                 } else {
-                    ((frameTimeNanos - lastDrawVsyncNs) / 1_000_000_000.0f).coerceIn(0.004f, 0.05f)
+                    ((frameTimeNanos - lastDrawVsyncNs) / 1_000_000_000.0f).coerceIn(0.004f, 0.055f)
                 }
                 smoothedDt += (rawDt - smoothedDt) * 0.35f
                 pendingDt = smoothedDt
@@ -179,6 +186,24 @@ class AsciiPondView @JvmOverloads constructor(
         isRunning = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         tiltSensor.unregister()
+    }
+
+    fun releaseCaches() {
+        simulation.releaseCaches()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            stopAnimation()
+            releaseCaches()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopAnimation()
+        releaseCaches()
+        super.onDetachedFromWindow()
     }
 
     private fun syncSensorRegistration() {

@@ -21,7 +21,8 @@
             android:enabled="true"
             android:exported="true"
             android:label="@string/wallpaper_label"
-            android:permission="android.permission.BIND_WALLPAPER">
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:process=":wallpaper">
             <intent-filter>
                 <action android:name="android.service.wallpaper.WallpaperService" />
             </intent-filter>

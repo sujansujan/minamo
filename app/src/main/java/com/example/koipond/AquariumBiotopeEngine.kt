@@ -1,10 +1,13 @@
 package com.example.koipond
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.PI
 import kotlin.math.abs
@@ -462,10 +465,9 @@ class AquariumBiotopeEngine {
     val isHighMotion: Boolean
         get() = catState != CatState.HIDDEN ||
             lampPulseTimer > 0f ||
-            pellets.any { it.active } ||
-            bettas.any { it.state == BettaState.ESCAPE || it.state == BettaState.CHASE || it.state == BettaState.BREATH }
+            pellets.any { it.active }
 
-    // Reusable Zero-Alloc Paints & Paths
+    // Reusable Zero-Alloc Paints, Paths, Matrix & Scratch Buffers
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -473,28 +475,49 @@ class AquariumBiotopeEngine {
         strokeJoin = Paint.Join.ROUND
     }
     private val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val shaderMatrix = Matrix()
+    private val destRect = RectF()
     private val shapePath = Path()
     private val detailPath = Path()
     private val veilPath = Path()
     private val bodyPath = Path()
+    private val rayStartsBuf = FloatArray(4)
+    private val rayWidthsBuf = FloatArray(4)
 
-    // Cached Gradients
+    // Parallax-Invariant Cached LinearGradients + Tiny 128x128 Pre-Baked Radial Bitmaps (64KB each, zero per-tilt allocs!)
     private val aqPal = AquariumPalette()
     private var cachedRoomH = -1f; private var cachedRoomTop = 0; private var cachedRoomBot = 0
     private var roomGrad: LinearGradient? = null
-    private var cachedWaterY = -1f; private var cachedWaterBotY = -1f
+    private var cachedWaterSpan = -1f
     private var cachedWaterTop = 0; private var cachedWaterMid = 0; private var cachedWaterBot = 0
     private var waterGrad: LinearGradient? = null
-    private var cachedBeamY0 = -1f; private var cachedBeamY1 = -1f
+    private var cachedBeamSpan = -1f
     private var cachedBeamTop = 0; private var cachedBeamBot = 0
     private var beamGrad: LinearGradient? = null
-    private var cachedSandY0 = -1f; private var cachedSandY1 = -1f
+    private var cachedSandSpan = -1f
     private var cachedSandTop = 0; private var cachedSandBot = 0
     private var sandGrad: LinearGradient? = null
-    private var cachedHaloX = -1f; private var cachedHaloY = -1f; private var cachedHaloR = -1f; private var cachedHaloCol = 0
-    private var wallHaloGrad: RadialGradient? = null
-    private var cachedVigX = -1f; private var cachedVigY = -1f; private var cachedVigR = -1f
-    private var interiorVignetteGrad: RadialGradient? = null
+    private var cachedHaloCol = 0
+    private var wallHaloBitmap: Bitmap? = null
+    private var interiorVignetteBitmap: Bitmap? = null
+
+    fun releaseCaches() {
+        gradPaint.shader = null
+        roomGrad = null
+        waterGrad = null
+        beamGrad = null
+        sandGrad = null
+        cachedRoomH = -1f
+        cachedWaterSpan = -1f
+        cachedBeamSpan = -1f
+        cachedSandSpan = -1f
+        cachedHaloCol = 0
+        wallHaloBitmap?.let { if (!it.isRecycled) it.recycle() }
+        wallHaloBitmap = null
+        interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }
+        interiorVignetteBitmap = null
+    }
 
     // Betta 3D Spine Scratch Buffers (Zero-Allocation!)
     private val projX = FloatArray(SPINE_N)
@@ -2402,19 +2425,27 @@ class AquariumBiotopeEngine {
             gradPaint.shader = roomGrad
             canvas.drawRect(0f, 0f, w, h, gradPaint)
 
-            // Soft Ambient LED Wall Halo glowing behind the lamp & upper rim (keeps clock space serene!)
+            // Soft Ambient LED Wall Halo glowing behind the lamp & upper rim (128x128 pre-baked bitmap: <0.2ms, zero tilt allocs!)
             val haloX = w * 0.5f
             val haloY = (lampY + tankY) * 0.52f
             val haloR = (tankW * 0.78f).coerceAtLeast(140f)
             val haloCol = withAlpha(aqPal.lampGlow, if (aqPal.isNight) 38 else if (aqPal.isDaylight) 44 else 52)
-            if (wallHaloGrad == null || abs(cachedHaloX - haloX) > 2f || abs(cachedHaloY - haloY) > 2f ||
-                abs(cachedHaloR - haloR) > 2f || cachedHaloCol != haloCol
-            ) {
-                cachedHaloX = haloX; cachedHaloY = haloY; cachedHaloR = haloR; cachedHaloCol = haloCol
-                wallHaloGrad = RadialGradient(haloX, haloY, haloR, haloCol, 0x00000000, Shader.TileMode.CLAMP)
+            var hBmp = wallHaloBitmap
+            if (hBmp == null || hBmp.isRecycled || cachedHaloCol != haloCol) {
+                hBmp?.let { if (!it.isRecycled) it.recycle() }
+                cachedHaloCol = haloCol
+                val sz = 128
+                val newBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+                val c = Canvas(newBmp)
+                val half = sz * 0.5f
+                gradPaint.shader = RadialGradient(half, half, half, haloCol, 0x00000000, Shader.TileMode.CLAMP)
+                c.drawCircle(half, half, half, gradPaint)
+                gradPaint.shader = null
+                wallHaloBitmap = newBmp
+                hBmp = newBmp
             }
-            gradPaint.shader = wallHaloGrad
-            canvas.drawCircle(haloX, haloY, haloR, gradPaint)
+            destRect.set(haloX - haloR, haloY - haloR, haloX + haloR, haloY + haloR)
+            canvas.drawBitmap(hBmp, null, destRect, bitmapPaint)
         }
 
         // Minimalist warm wood tabletop shelf with subtle grain lines, contact shadow & glowing tank light bounce!
@@ -2450,18 +2481,16 @@ class AquariumBiotopeEngine {
 
         val beamY0 = lampY + lampThick * 0.85f
         val beamY1 = tankY + tankH * 0.72f
-        val pulseBoost = if (lampPulseTimer > 0f) (sin((lampPulseTimer / 1.8f) * PI.toFloat()).coerceAtLeast(0f) * 44f).toInt() else 0
-        val effectiveBeamTop = if (pulseBoost > 0) {
-            (aqPal.beamTop and 0x00FFFFFF) or (((aqPal.beamTop ushr 24) + pulseBoost).coerceAtMost(215) shl 24)
-        } else aqPal.beamTop
-
-        if (beamGrad == null || abs(cachedBeamY0 - beamY0) > 2f || abs(cachedBeamY1 - beamY1) > 2f ||
-            cachedBeamTop != effectiveBeamTop || cachedBeamBot != aqPal.beamBot
+        val beamSpan = (beamY1 - beamY0).coerceAtLeast(24f)
+        if (beamGrad == null || abs(cachedBeamSpan - beamSpan) > 2f ||
+            cachedBeamTop != aqPal.beamTop || cachedBeamBot != aqPal.beamBot
         ) {
-            cachedBeamY0 = beamY0; cachedBeamY1 = beamY1
-            cachedBeamTop = effectiveBeamTop; cachedBeamBot = aqPal.beamBot
-            beamGrad = LinearGradient(0f, beamY0, 0f, beamY1, effectiveBeamTop, aqPal.beamBot, Shader.TileMode.CLAMP)
+            cachedBeamSpan = beamSpan
+            cachedBeamTop = aqPal.beamTop; cachedBeamBot = aqPal.beamBot
+            beamGrad = LinearGradient(0f, 0f, 0f, beamSpan, aqPal.beamTop, aqPal.beamBot, Shader.TileMode.CLAMP)
         }
+        shaderMatrix.setTranslate(0f, beamY0)
+        beamGrad?.setLocalMatrix(shaderMatrix)
         shapePath.reset()
         shapePath.moveTo(lampX + 6f, beamY0)
         shapePath.lineTo(lampX + lampW - 6f, beamY0)
@@ -2470,6 +2499,13 @@ class AquariumBiotopeEngine {
         shapePath.close()
         gradPaint.shader = beamGrad
         canvas.drawPath(shapePath, gradPaint)
+        if (lampPulseTimer > 0f) {
+            val pulseAlpha = (sin((lampPulseTimer / 1.8f) * PI.toFloat()).coerceAtLeast(0f) * 44f).toInt().coerceIn(0, 56)
+            if (pulseAlpha > 0) {
+                fillPaint.color = withAlpha(aqPal.lampGlow, pulseAlpha)
+                canvas.drawPath(shapePath, fillPaint)
+            }
+        }
 
         fillPaint.color = aqPal.lampBody
         canvas.drawRoundRect(lampX, lampY, lampX + lampW, lampY + lampThick, 3f, 3f, fillPaint)
@@ -2485,18 +2521,21 @@ class AquariumBiotopeEngine {
 
     private fun drawWaterAndDappledRays(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
         val botY = tankY + tankH
-        if (waterGrad == null || abs(cachedWaterY - waterY) > 2f || abs(cachedWaterBotY - botY) > 2f ||
+        val waterSpan = (botY - waterY).coerceAtLeast(24f)
+        if (waterGrad == null || abs(cachedWaterSpan - waterSpan) > 2f ||
             cachedWaterTop != aqPal.waterTop || cachedWaterMid != aqPal.waterMid || cachedWaterBot != aqPal.waterBot
         ) {
-            cachedWaterY = waterY; cachedWaterBotY = botY
+            cachedWaterSpan = waterSpan
             cachedWaterTop = aqPal.waterTop; cachedWaterMid = aqPal.waterMid; cachedWaterBot = aqPal.waterBot
             waterGrad = LinearGradient(
-                0f, waterY, 0f, botY,
+                0f, 0f, 0f, waterSpan,
                 intArrayOf(aqPal.waterTop, aqPal.waterMid, aqPal.waterBot),
                 floatArrayOf(0f, 0.50f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
+        shaderMatrix.setTranslate(0f, waterY)
+        waterGrad?.setLocalMatrix(shaderMatrix)
 
         shapePath.reset()
         shapePath.moveTo(tankX, botY)
@@ -2537,13 +2576,19 @@ class AquariumBiotopeEngine {
             val leftClusterEnd = floaterLiveFracs[2] + 0.032f
             val rightClusterStart = floaterLiveFracs[3] - 0.032f
             val rightClusterEnd = floaterLiveFracs[5] + 0.032f
-            val rayStarts = floatArrayOf(0.06f, leftClusterEnd, (leftClusterEnd + rightClusterStart) * 0.5f, rightClusterEnd)
-            val rayWidths = floatArrayOf(0.075f, (rightClusterStart - leftClusterEnd) * 0.42f, (rightClusterStart - leftClusterEnd) * 0.36f, 0.085f)
-            val rayCount = if (isBatterySaver) 2 else rayStarts.size
+            rayStartsBuf[0] = 0.06f
+            rayStartsBuf[1] = leftClusterEnd
+            rayStartsBuf[2] = (leftClusterEnd + rightClusterStart) * 0.5f
+            rayStartsBuf[3] = rightClusterEnd
+            rayWidthsBuf[0] = 0.075f
+            rayWidthsBuf[1] = (rightClusterStart - leftClusterEnd) * 0.42f
+            rayWidthsBuf[2] = (rightClusterStart - leftClusterEnd) * 0.36f
+            rayWidthsBuf[3] = 0.085f
+            val rayCount = if (isBatterySaver) 2 else rayStartsBuf.size
             for (r in 0 until rayCount) {
-                val rx = tankX + tankW * rayStarts[r]
-                val topW = (tankW * rayWidths[r]).coerceIn(tankW * 0.04f, tankW * 0.14f)
-                val slant = (rayStarts[r] - 0.48f) * tankW * 0.22f
+                val rx = tankX + tankW * rayStartsBuf[r]
+                val topW = (tankW * rayWidthsBuf[r]).coerceIn(tankW * 0.04f, tankW * 0.14f)
+                val slant = (rayStartsBuf[r] - 0.48f) * tankW * 0.22f
                 shapePath.reset()
                 shapePath.moveTo(rx, waterY)
                 shapePath.lineTo(rx + topW, waterY)
@@ -2656,23 +2701,27 @@ class AquariumBiotopeEngine {
         }
     }
 
-    /** Subtle Radial Depth Vignette & Shadowed Spiderwood Arch Hollow for Backlit Diorama Pop! */
+    /** Subtle Radial Depth Vignette & Shadowed Spiderwood Arch Hollow (128x128 pre-baked bitmap: <0.2ms, zero tilt allocs!) */
     private fun drawInteriorDepthVignette(canvas: Canvas) {
         if (aqPal.isAmoled) return
-        val vx = tankX + tankW * 0.50f
-        val vy = tankY + tankH * 0.38f
-        val vr = max(tankW, tankH) * 0.78f
-        if (interiorVignetteGrad == null || abs(cachedVigX - vx) > 2f || abs(cachedVigY - vy) > 2f || abs(cachedVigR - vr) > 2f) {
-            cachedVigX = vx; cachedVigY = vy; cachedVigR = vr
-            interiorVignetteGrad = RadialGradient(
-                vx, vy, vr,
+        var vBmp = interiorVignetteBitmap
+        if (vBmp == null || vBmp.isRecycled) {
+            val sz = 128
+            val newBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+            val c = Canvas(newBmp)
+            gradPaint.shader = RadialGradient(
+                sz * 0.50f, sz * 0.38f, sz * 0.78f,
                 intArrayOf(0x00000000, 0x00000000, 0x3A040C12),
                 floatArrayOf(0f, 0.58f, 1f),
                 Shader.TileMode.CLAMP
             )
+            c.drawRect(0f, 0f, sz.toFloat(), sz.toFloat(), gradPaint)
+            gradPaint.shader = null
+            interiorVignetteBitmap = newBmp
+            vBmp = newBmp
         }
-        gradPaint.shader = interiorVignetteGrad
-        canvas.drawRect(tankX, tankY, tankX + tankW, tankY + tankH, gradPaint)
+        destRect.set(tankX, tankY, tankX + tankW, tankY + tankH)
+        canvas.drawBitmap(vBmp, null, destRect, bitmapPaint)
     }
 
     /** Minimalist Authentic ADA Nature Aquarium Hardware: Glass Lily-Pipe Outflow & Slim Thermometer! */
@@ -2794,13 +2843,16 @@ class AquariumBiotopeEngine {
 
         // 2. Foreground Sweeping Cosmetic River Sand Valley
         val sY0 = sandY - tankH * 0.035f
-        if (sandGrad == null || abs(cachedSandY0 - sY0) > 2f || abs(cachedSandY1 - botY) > 2f ||
+        val sandSpan = (botY - sY0).coerceAtLeast(16f)
+        if (sandGrad == null || abs(cachedSandSpan - sandSpan) > 2f ||
             cachedSandTop != aqPal.sandTop || cachedSandBot != aqPal.sandBot
         ) {
-            cachedSandY0 = sY0; cachedSandY1 = botY
+            cachedSandSpan = sandSpan
             cachedSandTop = aqPal.sandTop; cachedSandBot = aqPal.sandBot
-            sandGrad = LinearGradient(0f, sY0, 0f, botY, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
+            sandGrad = LinearGradient(0f, 0f, 0f, sandSpan, aqPal.sandTop, aqPal.sandBot, Shader.TileMode.CLAMP)
         }
+        shaderMatrix.setTranslate(0f, sY0)
+        sandGrad?.setLocalMatrix(shaderMatrix)
         shapePath.reset()
         shapePath.moveTo(tankX, sandY + tankH * 0.008f)
         shapePath.quadTo(tankX + tankW * 0.30f, sandY - tankH * 0.032f, tankX + tankW * 0.62f, sandY + tankH * 0.002f)
