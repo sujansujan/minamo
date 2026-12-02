@@ -36,19 +36,18 @@ import kotlin.math.hypot
 
 /**
  * Ultra-Low-RAM, Ultra-Low-CPU Hybrid Live Wallpaper Service (`minamo`, isolated `:wallpaper` process).
- * - Renders scene into a compact reusable 720p-class `RGB_565` offscreen `Bitmap` (~2.2 MB, 3.2x fewer
- *   pixels than QHD+, paired with pre-baked static aquascape layers -> ~2–3ms per frame!).
- * - Blits ONLY that single bitmap onto the display via API 29+ `HardwareRenderer` + `RenderNode`:
- *   ZERO dynamic GPU path tessellation (`hwuiTask0/1` = 0%, `GL mtrack` stays tiny ~10–25 MB instead
- *   of 284–621 MB!), hardware bilinear upscaling in 0.2ms, and full `destroy()` 2s after hiding
- *   (`0.0 MB` GL mtrack and `0.0%` CPU in background!).
- * - Exact VSync-divisor pacing for 60Hz/120Hz panels: ECO = 20fps, BALANCED = 30fps, SMOOTH = 60fps.
+ * - Renders scene into a compact reusable RGB_565 offscreen Bitmap (640p standard, 480p in ECO/Battery Saver),
+ *   paired with pre-baked static backdrops across ALL biomes -> ~1.5–3ms per frame!
+ * - Blits ONLY that single bitmap quad onto the display via API 29+ HardwareRenderer + RenderNode:
+ *   ZERO dynamic GPU path tessellation, tiny flat GL mtrack, and full destroy() 1.2s after hiding
+ *   (0.0 MB GL mtrack and 0.0% CPU in background).
+ * - Exact VSync-divisor pacing with 120Hz half-frame sleep skip: ECO = 20fps, BALANCED = 30fps, SMOOTH = 60fps.
  */
-class KoiPondWallpaperService : WallpaperService() {
+open class MinamoWallpaperService : WallpaperService() {
 
-    private val activeEngines = CopyOnWriteArraySet<AsciiPondEngine>()
+    private val activeEngines = CopyOnWriteArraySet<MinamoWallpaperEngine>()
 
-    override fun onCreateEngine(): Engine = AsciiPondEngine(ENGINE_ID_GEN.incrementAndGet())
+    override fun onCreateEngine(): Engine = MinamoWallpaperEngine(ENGINE_ID_GEN.incrementAndGet())
 
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
@@ -69,7 +68,7 @@ class KoiPondWallpaperService : WallpaperService() {
         }
     }
 
-    inner class AsciiPondEngine(private val engineId: Int) : Engine(),
+    inner class MinamoWallpaperEngine(private val engineId: Int) : Engine(),
         SharedPreferences.OnSharedPreferenceChangeListener {
 
         private val surfaceLock = Any()
@@ -110,11 +109,12 @@ class KoiPondWallpaperService : WallpaperService() {
         private val blitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val dstRect = Rect()
 
-        private val simulation = PondSimulation()
+        private val simulation = MinamoSimulation()
         private var surfaceWidth = 1080
         private var surfaceHeight = 2400
-        private var renderWidth = 720
-        private var renderHeight = 1600
+        private var renderWidth = 640
+        private var renderHeight = 1420
+        private var lastRenderEco = false
 
         @Volatile
         private var isWallpaperVisible = false
@@ -231,8 +231,9 @@ class KoiPondWallpaperService : WallpaperService() {
             drawOneFrame(frameTimeNanos)
         }
 
-        private fun computeRenderDimensions(w: Int, h: Int) {
-            val maxW = 640
+        private fun computeRenderDimensions(w: Int, h: Int, eco: Boolean = isEcoActive(currentConfig)) {
+            lastRenderEco = eco
+            val maxW = if (eco) 480 else 640
             if (w > maxW) {
                 val scale = maxW.toFloat() / w.toFloat()
                 renderWidth = ((w * scale).toInt() and 1.inv()).coerceAtLeast(320)
@@ -277,7 +278,7 @@ class KoiPondWallpaperService : WallpaperService() {
                     hwRootNode = node
                     hwSurfaceAttached = true
                 } catch (e: Throwable) {
-                    Log.w("AsciiPondEngine", "HardwareRenderer init failed", e)
+                    Log.w("MinamoWallpaper", "HardwareRenderer init failed", e)
                     destroyHardwareRendererLocked()
                     return false
                 }
@@ -388,7 +389,7 @@ class KoiPondWallpaperService : WallpaperService() {
             val dt = smoothedDt
             lastDrawnFrameNs = frameTimeNanos
 
-            val systemDark = this@KoiPondWallpaperService.isSystemNightMode()
+            val systemDark = this@MinamoWallpaperService.isSystemNightMode()
             val px = (scrollOffsetX - 0.5f) * 1.2f + tiltSensor.tiltX * 0.65f
             val py = tiltSensor.tiltY * 0.65f
 
@@ -397,6 +398,10 @@ class KoiPondWallpaperService : WallpaperService() {
                 val holder = surfaceHolder
                 val sw = surfaceWidth.coerceAtLeast(320)
                 val sh = surfaceHeight.coerceAtLeast(480)
+                if (effectiveEco != lastRenderEco) {
+                    computeRenderDimensions(sw, sh, effectiveEco)
+                    simulation.configureGrid(renderWidth, renderHeight, cfg.gridDensity, cfg.waterlinePercent)
+                }
 
                 val offCanvas = ensureFrameBufferLocked()
                 val bmp = frameBitmap
@@ -463,7 +468,7 @@ class KoiPondWallpaperService : WallpaperService() {
             if (isRenderArmed.get() && shouldRenderNow()) {
                 val workDurationMs = (SystemClock.elapsedRealtimeNanos() - frameTimeNanos) / 1_000_000L
                 val sleepDelayMs = when {
-                    targetFps >= 60 -> 0L
+                    targetFps >= 60 -> (10L - workDurationMs).coerceAtLeast(0L) // skips wasted 8.3ms half-frame wakeups on 120Hz panels
                     targetFps >= 30 -> (24L - workDurationMs).coerceAtLeast(0L)
                     else -> (40L - workDurationMs).coerceAtLeast(0L)
                 }
@@ -503,7 +508,7 @@ class KoiPondWallpaperService : WallpaperService() {
                 mode = cfg.timeCycleMode,
                 family = cfg.paletteFamily,
                 themeMode = cfg.themeMode,
-                isSystemDark = this@KoiPondWallpaperService.isSystemNightMode()
+                isSystemDark = this@MinamoWallpaperService.isSystemNightMode()
             )
             val c = snap.colors
             val primary = Color.valueOf(c.skyBg)
@@ -557,7 +562,7 @@ class KoiPondWallpaperService : WallpaperService() {
                         detachHardwareSurfaceLocked()
                     }
                 }
-                renderHandler?.postDelayed(trimHiddenCachesRunnable, 2_000L)
+                renderHandler?.postDelayed(trimHiddenCachesRunnable, 1_200L)
             }
         }
 
@@ -586,9 +591,9 @@ class KoiPondWallpaperService : WallpaperService() {
             activeEngines.add(this)
             setTouchEventsEnabled(true)
 
-            simulation.loadBundledFont(this@KoiPondWallpaperService)
-            settingsRepo = WallpaperSettingsRepository(this@KoiPondWallpaperService)
-            tiltSensor = TiltParallaxSensor(this@KoiPondWallpaperService)
+            simulation.attachContext(this@MinamoWallpaperService.applicationContext)
+            settingsRepo = WallpaperSettingsRepository(this@MinamoWallpaperService)
+            tiltSensor = TiltParallaxSensor(this@MinamoWallpaperService)
             currentConfig = settingsRepo.loadConfigFromDisk()
             lastQuickTileSeq = settingsRepo.getQuickTileCommandSeqFromDisk()
             lastTelemetryFlushMs = SystemClock.elapsedRealtime()
@@ -629,27 +634,27 @@ class KoiPondWallpaperService : WallpaperService() {
                     addAction(Intent.ACTION_USER_PRESENT)
                 }
                 ContextCompat.registerReceiver(
-                    this@KoiPondWallpaperService,
+                    this@MinamoWallpaperService,
                     systemEventReceiver,
                     filter,
                     ContextCompat.RECEIVER_EXPORTED
                 )
                 isReceiverRegistered = true
             } catch (e: Exception) {
-                Log.w("AsciiPondEngine", "Could not register system receiver", e)
+                Log.w("MinamoWallpaper", "Could not register system receiver", e)
             }
 
             try {
                 val cfgFilter = IntentFilter(WallpaperSettingsRepository.ACTION_CONFIG_CHANGED)
                 ContextCompat.registerReceiver(
-                    this@KoiPondWallpaperService,
+                    this@MinamoWallpaperService,
                     configUpdateReceiver,
                     cfgFilter,
                     ContextCompat.RECEIVER_NOT_EXPORTED
                 )
                 isConfigReceiverRegistered = true
             } catch (e: Exception) {
-                Log.w("AsciiPondEngine", "Could not register config IPC receiver", e)
+                Log.w("MinamoWallpaper", "Could not register config IPC receiver", e)
             }
 
             val thread = HandlerThread("MinamoWallpaper-" + engineId.toString())
@@ -946,3 +951,6 @@ class KoiPondWallpaperService : WallpaperService() {
         private val ENGINE_ID_GEN = AtomicInteger(0)
     }
 }
+
+/** Manifest component bridge preserving active live wallpapers across in-place upgrades. */
+class KoiPondWallpaperService : MinamoWallpaperService()

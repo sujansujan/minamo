@@ -10,16 +10,16 @@
         <item name="colorSecondary">@color/ascii_accent2</item>
         <item name="colorTertiary">@color/ascii_accent3</item>
         <item name="colorError">@color/ascii_error</item>
-        <item name="android:fontFamily">@font/ascii_mono</item>
-        <item name="fontFamily">@font/ascii_mono</item>
+        <item name="android:fontFamily">@font/minamo_mono</item>
+        <item name="fontFamily">@font/minamo_mono</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="colorControlHighlight">@android:color/transparent</item>
     </style>
 
     <style name="AsciiText.Body" parent="TextAppearance.AppCompat">
-        <item name="android:fontFamily">@font/ascii_mono</item>
-        <item name="fontFamily">@font/ascii_mono</item>
+        <item name="android:fontFamily">@font/minamo_mono</item>
+        <item name="fontFamily">@font/minamo_mono</item>
         <item name="android:textSize">14sp</item>
         <item name="android:lineSpacingExtra">3sp</item>
         <item name="android:textColor">@color/ascii_fg</item>

@@ -2678,6 +2678,21 @@ class AquariumBiotopeEngine {
             drawAdaGlassHardware(c)
             drawInteriorDepthVignette(c)
             c.restore()
+            // Reclaim temporary bake-only radial bitmaps & gradients immediately (they live inside fullBackdropBitmap now!)
+            gradPaint.shader = null
+            roomGrad = null
+            waterGrad = null
+            beamGrad = null
+            sandGrad = null
+            cachedRoomH = -1f
+            cachedWaterSpan = -1f
+            cachedBeamSpan = -1f
+            cachedSandSpan = -1f
+            cachedHaloCol = 0
+            wallHaloBitmap?.let { if (!it.isRecycled) it.recycle() }
+            wallHaloBitmap = null
+            interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }
+            interiorVignetteBitmap = null
             fullBackdropBitmap = bmp
             bBmp = bmp
         }
@@ -2946,6 +2961,23 @@ class AquariumBiotopeEngine {
         strokePaint.color = 0xBBD84C42.toInt()
         strokePaint.strokeWidth = (thHw * 0.45f).coerceAtLeast(0.9f)
         canvas.drawLine(thX, thBot - thHw * 1.5f, thX, thTop + (thBot - thTop) * 0.45f, strokePaint)
+
+        // 3. Minimalist Glass Corner Diffuser (100% static hardware — baked unclipped into fullBackdropBitmap!)
+        val tubeX = tankX + tankW * 0.110f
+        val cupX = tankX + tankW * 0.125f
+        val cupBot = sandY - tankH * 0.016f
+        val cupTop = sandY - tankH * 0.056f
+        strokePaint.color = 0x72DCF2F6
+        strokePaint.strokeWidth = (tankW * 0.0040f).coerceIn(1.4f, 3.0f)
+        shapePath.rewind()
+        shapePath.moveTo(tubeX, tankY + 4f)
+        shapePath.lineTo(tubeX, cupBot - 6f)
+        shapePath.quadTo(tubeX, cupBot, cupX, cupBot)
+        shapePath.lineTo(cupX, cupTop + 6f)
+        canvas.drawPath(shapePath, strokePaint)
+        val cupHalf = tankW * 0.011f
+        fillPaint.color = 0x52E2F4F8
+        canvas.drawRoundRect(cupX - cupHalf, cupTop, cupX + cupHalf, cupTop + cupHalf * 1.6f, 2f, 2f, fillPaint)
     }
 
     /**
@@ -3107,6 +3139,10 @@ class AquariumBiotopeEngine {
             }
             drawMossCushion(c, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
 
+            // Broad-Leaf Anubias Hammocks (stiff leathery leaves where Bettas lounge — baked into midground island!)
+            drawAnubiasCluster(c, tankX + tankW * 0.64f, sandY - tankH * 0.13f, tankW * 0.00205f)
+            drawAnubiasCluster(c, tankX + tankW * 0.45f, sandY - tankH * 0.10f, tankW * 0.00175f)
+
             staticMidHardscapeBitmap = bmp
             mBmp = bmp
         }
@@ -3115,27 +3151,6 @@ class AquariumBiotopeEngine {
         // 3. Java Fern (Microsorum pteropus) wavy emerald lance fronds erupting from driftwood nexus!
         drawJavaFernCluster(canvas, tankX + tankW * 0.72f, sandY - tankH * 0.14f, tankH * 0.24f, isBatterySaver)
         drawJavaFernCluster(canvas, tankX + tankW * 0.54f, sandY - tankH * 0.18f, tankH * 0.17f, isBatterySaver)
-
-        // 4. Broad-Leaf Anubias Hammocks (where Bettas physically lounge!)
-        drawAnubiasCluster(canvas, tankX + tankW * 0.64f, sandY - tankH * 0.13f, tankW * 0.00205f)
-        drawAnubiasCluster(canvas, tankX + tankW * 0.45f, sandY - tankH * 0.10f, tankW * 0.00175f)
-
-        // 5. Minimalist Glass Corner Diffuser
-        val tubeX = tankX + tankW * 0.110f
-        val cupX = tankX + tankW * 0.125f
-        val cupBot = sandY - tankH * 0.016f
-        val cupTop = sandY - tankH * 0.056f
-        strokePaint.color = 0x72DCF2F6
-        strokePaint.strokeWidth = (tankW * 0.0040f).coerceIn(1.4f, 3.0f)
-        shapePath.rewind()
-        shapePath.moveTo(tubeX, tankY + 4f)
-        shapePath.lineTo(tubeX, cupBot - 6f)
-        shapePath.quadTo(tubeX, cupBot, cupX, cupBot)
-        shapePath.lineTo(cupX, cupTop + 6f)
-        canvas.drawPath(shapePath, strokePaint)
-        val cupHalf = tankW * 0.011f
-        fillPaint.color = 0x52E2F4F8
-        canvas.drawRoundRect(cupX - cupHalf, cupTop, cupX + cupHalf, cupTop + cupHalf * 1.6f, 2f, 2f, fillPaint)
     }
 
     /**
@@ -3286,15 +3301,15 @@ class AquariumBiotopeEngine {
     private fun drawHairgrassTuft(canvas: Canvas, cx: Float, cy: Float, heightPx: Float) {
         strokePaint.color = aqPal.mossHi
         strokePaint.strokeWidth = (tankW * 0.0024f).coerceIn(0.9f, 1.8f)
+        detailPath.rewind()
         for (i in -3..3) {
             val spread = i * (tankW * 0.009f)
             val sway = sin(simTime * 1.3f + i * 0.7f + cx * 0.03f) * (tankW * 0.010f)
             val bh = heightPx * (0.70f + (1f - abs(i) / 4f) * 0.35f)
-            detailPath.rewind()
             detailPath.moveTo(cx + i * 1.8f, cy)
             detailPath.quadTo(cx + spread * 0.5f, cy - bh * 0.55f, cx + spread + sway, cy - bh)
-            canvas.drawPath(detailPath, strokePaint)
         }
+        canvas.drawPath(detailPath, strokePaint)
     }
 
     private fun drawSculptedStone(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float) {

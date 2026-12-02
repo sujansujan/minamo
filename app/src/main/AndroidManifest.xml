@@ -28,7 +28,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.service.wallpaper"
-                android:resource="@xml/koi_wallpaper" />
+                android:resource="@xml/minamo_wallpaper" />
         </service>
 
         <service

@@ -322,7 +322,7 @@ class MarineCreatureRenderer {
         }
 
         // 2. Build organic closed body silhouette Path (smooth snout + tailored crescent/fan tail!)
-        bodyPath.reset()
+        bodyPath.rewind()
         val last = spineCount - 1
         bodyPath.moveTo(spineX[0], spineY[0])
         bodyPath.quadTo(spineX[0], upperY[1], (spineX[0] + upperX[1]) * 0.5f, upperY[1])
@@ -422,7 +422,7 @@ class MarineCreatureRenderer {
             val tailSpanY = halfH * (0.68f + 0.22f * recedeFactor)
             val tailSpanX = lengthPx * (0.09f + 0.05f * recedeFactor)
 
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(tailCenterX, tailCenterY - tailSpanY * 0.22f)
             finPath.quadTo(tailCenterX - tailSpanX, tailCenterY - tailSpanY, tailCenterX + tailWagX * 0.4f, tailCenterY - tailSpanY * 0.85f)
             finPath.quadTo(tailCenterX + tailSpanX * 0.45f, tailCenterY, tailCenterX + tailWagX * 0.4f, tailCenterY + tailSpanY * 0.85f)
@@ -553,7 +553,7 @@ class MarineCreatureRenderer {
             val anchorY = spineY[4] + halfH * 0.15f
 
             // Left lateral fin (visible from head-on / rear-on 3D view)
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(anchorX, anchorY)
             finPath.quadTo(anchorX - wingSpread * 1.15f, anchorY + wingDrop * 0.45f, anchorX - wingSpread, anchorY + wingDrop)
             finPath.quadTo(anchorX - wingSpread * 0.35f, anchorY + wingDrop * 0.65f, anchorX, anchorY + halfH * 0.30f)
@@ -562,7 +562,7 @@ class MarineCreatureRenderer {
             canvas.drawPath(finPath, strokePaint)
 
             // Right lateral fin
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(anchorX, anchorY)
             finPath.quadTo(anchorX + wingSpread * 1.15f, anchorY + wingDrop * 0.45f, anchorX + wingSpread, anchorY + wingDrop)
             finPath.quadTo(anchorX + wingSpread * 0.35f, anchorY + wingDrop * 0.65f, anchorX, anchorY + halfH * 0.30f)
@@ -575,7 +575,7 @@ class MarineCreatureRenderer {
             BodyPlan.SHARK -> {
                 // Iconic tall triangular primary dorsal fin + smaller second dorsal fin
                 val dHeight = halfH * 1.28f
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[4], upperY[4] + 1f)
                 finPath.quadTo(upperX[6], upperY[5] - dHeight, upperX[8] - lengthPx * 0.02f, upperY[5] - dHeight * 0.94f)
                 finPath.quadTo(upperX[7], upperY[6] - dHeight * 0.30f, upperX[8], upperY[8] + 1f)
@@ -584,7 +584,7 @@ class MarineCreatureRenderer {
                 canvas.drawPath(finPath, strokePaint)
 
                 // Small second dorsal fin near tail peduncle
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[10], upperY[10] + 1f)
                 finPath.lineTo(upperX[11], upperY[11] - halfH * 0.42f)
                 finPath.lineTo(upperX[12], upperY[12] + 1f)
@@ -593,7 +593,7 @@ class MarineCreatureRenderer {
                 canvas.drawPath(finPath, strokePaint)
 
                 // Swept shark pectoral fin + pelvic fin
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(lowerX[4], lowerY[4] - 1f)
                 finPath.quadTo(lowerX[6], lowerY[5] + halfH * 0.95f + flutter * 2f, lowerX[7], lowerY[6])
                 finPath.close()
@@ -612,7 +612,7 @@ class MarineCreatureRenderer {
                 strokePaint.strokeWidth = (lengthPx * 0.018f).coerceIn(1.5f, 3.0f)
                 canvas.drawLine(spineX[0], spineY[0], spineX[0] + lengthPx * 0.28f, spineY[0], strokePaint)
                 strokePaint.strokeWidth = (lengthPx * 0.011f).coerceIn(1.0f, 2.2f)
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[3], upperY[3] + 1f)
                 finPath.quadTo(upperX[5], upperY[5] - halfH * 1.45f, upperX[9], upperY[9] + 1f)
                 finPath.close()
@@ -620,7 +620,7 @@ class MarineCreatureRenderer {
                 canvas.drawPath(finPath, strokePaint)
             }
             BodyPlan.REEF_TALL -> {
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[4], upperY[4] + 2f)
                 finPath.quadTo(
                     upperX[8],
@@ -629,7 +629,7 @@ class MarineCreatureRenderer {
                     upperY[8] - halfH * 0.65f + sin(animPhase - 2.2f) * halfH * 0.25f
                 )
                 canvas.drawPath(finPath, strokePaint)
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(lowerX[5], lowerY[5] - 1f)
                 finPath.quadTo(lowerX[8], lowerY[7] + halfH * 0.55f, lowerX[10], lowerY[10] - 1f)
                 finPath.close()
@@ -645,14 +645,14 @@ class MarineCreatureRenderer {
                 }
             }
             BodyPlan.REEF_OVAL, BodyPlan.PELAGIC_FAST -> {
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[4], upperY[4] + 1f)
                 finPath.quadTo(upperX[7], upperY[6] - halfH * 0.62f, upperX[10], upperY[10] + 1f)
                 finPath.close()
                 canvas.drawPath(finPath, fillPaint)
                 canvas.drawPath(finPath, strokePaint)
 
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(lowerX[5], lowerY[5] - 1f)
                 finPath.quadTo(lowerX[8], lowerY[7] + halfH * 0.52f + flutter * 1.5f, lowerX[10], lowerY[10] - 1f)
                 finPath.close()
@@ -661,7 +661,7 @@ class MarineCreatureRenderer {
             }
             BodyPlan.GOBY -> {
                 // Tall speckled sand-goby dorsal sail + tiny whisker barbels!
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[3], upperY[3] + 1f)
                 finPath.quadTo(upperX[6], upperY[5] - halfH * 0.85f, upperX[11], upperY[11] + 1f)
                 finPath.close()
@@ -673,7 +673,7 @@ class MarineCreatureRenderer {
                 canvas.drawLine(spineX[1], spineY[1] + halfH * 0.20f, spineX[0] + lengthPx * 0.08f, spineY[0] + halfH * 0.62f - flutter, strokePaint)
             }
             BodyPlan.EEL -> {
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(upperX[1], upperY[1])
                 for (i in 2 until spineCount - 1) {
                     val crestH = halfH * (0.45f + 0.25f * sin(animPhase - i * 0.7f))
@@ -807,7 +807,7 @@ class MarineCreatureRenderer {
         val lineW = (lengthPx * 0.015f).coerceIn(1.1f, 2.2f)
 
         // 1. Curved Falcate (Sickle-Shaped) Dorsal Fin at Mid-Back
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.14f, -halfH * 0.82f + midFlex * 0.3f)
         finPath.quadTo(-halfL * 0.02f, -halfH * 1.72f + midFlex * 0.4f, -halfL * 0.22f, -halfH * 1.68f + midFlex * 0.4f)
         finPath.quadTo(-halfL * 0.10f, -halfH * 1.12f + midFlex * 0.3f, -halfL * 0.16f, -halfH * 0.72f + midFlex * 0.4f)
@@ -819,7 +819,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(finPath, strokePaint)
 
         // 2. True Horizontal Crescent Tail Flukes (3/4 perspective pumping UP & DOWN!)
-        finPath.reset()
+        finPath.rewind()
         val pedX = -halfL * 0.78f
         finPath.moveTo(pedX, tailY - halfH * 0.12f)
         // Far fluke lobe arching up-back
@@ -834,7 +834,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(finPath, strokePaint)
 
         // 3. Iconic Streamlined Bottlenose Dolphin Body Silhouette (Beak -> Melon -> Arch -> Narrow Peduncle)
-        bodyPath.reset()
+        bodyPath.rewind()
         // Tip of bottlenose beak (rostrum)
         bodyPath.moveTo(halfL * 1.06f, halfH * 0.14f)
         // Upper beak edge into concave melon crease
@@ -855,7 +855,7 @@ class MarineCreatureRenderer {
 
         // 4. Soft Pale Counter-Shaded Belly Curve
         if (!isTrueBlackOled) {
-            accentPath.reset()
+            accentPath.rewind()
             accentPath.moveTo(halfL * 0.82f, halfH * 0.28f)
             accentPath.quadTo(halfL * 0.32f, halfH * 0.26f + midFlex * 0.2f, -halfL * 0.35f, halfH * 0.22f + midFlex * 0.5f)
             accentPath.quadTo(halfL * 0.22f, halfH * 0.72f + midFlex * 0.2f, halfL * 0.74f, halfH * 0.44f)
@@ -874,7 +874,7 @@ class MarineCreatureRenderer {
         canvas.drawLine(halfL * 1.03f, halfH * 0.17f, halfL * 0.74f, halfH * 0.22f, strokePaint)
 
         // 5. Slept-Back Pectoral Flipper (drawn cleanly overlapping lower side!)
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.42f, halfH * 0.40f + midFlex * 0.15f)
         finPath.quadTo(halfL * 0.26f, halfH * 1.18f + midFlex * 0.25f, halfL * 0.04f, halfH * 1.14f + midFlex * 0.25f)
         finPath.quadTo(halfL * 0.16f, halfH * 0.65f + midFlex * 0.2f, halfL * 0.24f, halfH * 0.48f + midFlex * 0.2f)
@@ -957,7 +957,7 @@ class MarineCreatureRenderer {
         val patchContourCol = (eyeColor and 0x00FFFFFF) or ((outlineAlpha * 0.86f).toInt().coerceIn(60, 210) shl 24)
 
         // 1. Towering Iconic Orca Tall Dorsal Fin!
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.16f, -halfH * 0.86f + midFlex * 0.25f)
         finPath.quadTo(halfL * 0.02f, -halfH * 2.45f + midFlex * 0.35f, -halfL * 0.09f, -halfH * 2.62f + midFlex * 0.35f)
         finPath.quadTo(-halfL * 0.12f, -halfH * 1.48f + midFlex * 0.35f, -halfL * 0.18f, -halfH * 0.80f + midFlex * 0.35f)
@@ -970,7 +970,7 @@ class MarineCreatureRenderer {
 
         // 2. Broad Horizontal Crescent Whale Tail Flukes
         val pedX = -halfL * 0.78f
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(pedX, tailY - halfH * 0.14f)
         finPath.quadTo(pedX - halfL * 0.16f, tailY - halfH * 0.72f - flukeTilt * 0.5f, -halfL * 1.08f, tailY - halfH * 0.48f - flukeTilt)
         finPath.quadTo(pedX - halfL * 0.10f, tailY - halfH * 0.06f, pedX - halfL * 0.08f, tailY)
@@ -982,7 +982,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(finPath, strokePaint)
 
         // 3. Powerful Rounded-Conical Orca Torso
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(halfL * 1.02f, halfH * 0.18f)
         bodyPath.quadTo(halfL * 0.88f, -halfH * 0.58f, halfL * 0.42f, -halfH * 0.90f + midFlex * 0.15f)
         bodyPath.quadTo(-halfL * 0.22f, -halfH * 0.92f + midFlex * 0.45f, pedX, tailY - halfH * 0.15f)
@@ -995,7 +995,7 @@ class MarineCreatureRenderer {
 
         // 4. Iconic Orca Markings (Theme-harmonized soft fills, or luminous contours on AMOLED!)
         //    4a. Sweeping Chin -> Belly -> Upward Rear Flank Blaze
-        accentPath.reset()
+        accentPath.rewind()
         accentPath.moveTo(halfL * 0.96f, halfH * 0.34f)
         accentPath.quadTo(halfL * 0.62f, halfH * 0.38f, halfL * 0.36f, halfH * 0.58f + midFlex * 0.15f)
         accentPath.quadTo(-halfL * 0.05f, halfH * 0.48f + midFlex * 0.35f, -halfL * 0.26f, halfH * 0.08f + midFlex * 0.45f)
@@ -1013,7 +1013,7 @@ class MarineCreatureRenderer {
         }
 
         //    4b. Iconic Oval Eye Patch behind & above eye
-        accentPath.reset()
+        accentPath.rewind()
         val epx = halfL * 0.56f
         val epy = -halfH * 0.18f
         accentPath.addOval(
@@ -1031,7 +1031,7 @@ class MarineCreatureRenderer {
         }
 
         //    4c. Subtle Dorsal Saddle Patch behind Dorsal Fin
-        accentPath.reset()
+        accentPath.rewind()
         accentPath.moveTo(-halfL * 0.14f, -halfH * 0.80f + midFlex * 0.35f)
         accentPath.quadTo(-halfL * 0.34f, -halfH * 0.28f + midFlex * 0.45f, -halfL * 0.46f, -halfH * 0.68f + midFlex * 0.48f)
         accentPath.close()
@@ -1050,7 +1050,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(bodyPath, strokePaint)
 
         // 5. Broad Rounded Oval Orca Pectoral Paddle
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.44f, halfH * 0.52f + midFlex * 0.15f)
         finPath.quadTo(halfL * 0.34f, halfH * 1.48f + midFlex * 0.25f, halfL * 0.06f, halfH * 1.32f + midFlex * 0.25f)
         finPath.quadTo(halfL * 0.12f, halfH * 0.72f + midFlex * 0.20f, halfL * 0.26f, halfH * 0.54f + midFlex * 0.20f)
@@ -1103,7 +1103,7 @@ class MarineCreatureRenderer {
         strokePaint.strokeWidth = lineW
 
         // 1. Small Classic Humpback Dorsal Hump Ridge (2/3 back)
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(-halfL * 0.14f, -halfH * 0.64f + midFlex * 0.45f)
         finPath.quadTo(-halfL * 0.28f, -halfH * 1.02f + midFlex * 0.5f, -halfL * 0.38f, -halfH * 0.58f + midFlex * 0.55f)
         finPath.close()
@@ -1113,7 +1113,7 @@ class MarineCreatureRenderer {
 
         // 2. Broad Horizontal Notched Whale Flukes (pumping slowly up & down!)
         val pedX = -halfL * 0.78f
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(pedX, tailY - halfH * 0.15f)
         finPath.quadTo(pedX - halfL * 0.18f, tailY - halfH * 0.88f - flukeTilt * 0.45f, -halfL * 1.12f, tailY - halfH * 0.60f - flukeTilt)
         finPath.quadTo(pedX - halfL * 0.12f, tailY - halfH * 0.10f, pedX - halfL * 0.10f, tailY)
@@ -1125,7 +1125,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(finPath, strokePaint)
 
         // 3. Colossal Rounded Humpback Whale Body
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(halfL * 1.02f, -halfH * 0.06f)
         bodyPath.quadTo(halfL * 0.72f, -halfH * 0.88f, halfL * 0.18f, -halfH * 0.90f + midFlex * 0.2f)
         bodyPath.quadTo(-halfL * 0.32f, -halfH * 0.74f + midFlex * 0.5f, pedX, tailY - halfH * 0.16f)
@@ -1150,7 +1150,7 @@ class MarineCreatureRenderer {
 
         // 5. Famous Long Sweeping Humpback Pectoral Wing!
         val wingBeat = sin(animPhase * 0.85f) * halfH * 0.22f
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.34f, halfH * 0.52f + midFlex * 0.15f)
         finPath.quadTo(halfL * 0.10f, halfH * 1.92f + wingBeat, -halfL * 0.28f, halfH * 1.58f + wingBeat * 1.15f)
         finPath.quadTo(halfL * 0.04f, halfH * 0.95f + wingBeat * 0.4f, halfL * 0.12f, halfH * 0.58f + midFlex * 0.2f)
@@ -1199,7 +1199,7 @@ class MarineCreatureRenderer {
         val featherSweep = cos(animPhase * 0.85f)
 
         // Sweeping wing-like front flipper (graceful elliptical figure-8 power-stroke + tip lag!)
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.16f, halfH * 0.15f)
         val midX = halfL * 0.04f + featherSweep * halfL * 0.09f
         val midY = halfH * (0.28f + strokeAngle * 0.72f)
@@ -1216,7 +1216,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(finPath, strokePaint)
 
         // Trailing hind flipper
-        accentPath.reset()
+        accentPath.rewind()
         accentPath.moveTo(-halfL * 0.52f, halfH * 0.15f)
         accentPath.quadTo(-halfL * 0.82f, halfH * (0.35f - strokeAngle * 0.25f), -halfL * 0.92f, halfH * 0.18f)
         accentPath.quadTo(-halfL * 0.72f, halfH * 0.05f, -halfL * 0.54f, halfH * 0.02f)
@@ -1226,7 +1226,7 @@ class MarineCreatureRenderer {
 
         // Head & neck extending gracefully forward
         if (recedeFactor < 0.45f) {
-            accentPath.reset()
+            accentPath.rewind()
             accentPath.moveTo(halfL * 0.44f, -halfH * 0.18f)
             accentPath.quadTo(halfL * 0.86f, -halfH * 0.28f, halfL * 0.98f, 0f)
             accentPath.quadTo(halfL * 0.86f, halfH * 0.26f, halfL * 0.44f, halfH * 0.22f)
@@ -1236,7 +1236,7 @@ class MarineCreatureRenderer {
         }
 
         // Domed Carapace Shell (solid opaque occlusion!)
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(-halfL * 0.64f, halfH * 0.16f)
         bodyPath.quadTo(-halfL * 0.08f, -halfH * 1.08f, halfL * 0.52f, halfH * 0.02f)
         bodyPath.quadTo(-halfL * 0.05f, halfH * 0.44f, -halfL * 0.64f, halfH * 0.16f)
@@ -1296,7 +1296,7 @@ class MarineCreatureRenderer {
         // Long undulating whip tail streaming gracefully behind
         strokePaint.color = (accentColor and 0x00FFFFFF) or (outlineAlpha shl 24)
         strokePaint.strokeWidth = (lengthPx * 0.011f).coerceIn(1.0f, 2.2f)
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(-halfL * 0.22f, 0f)
         for (tStep in 1..6) {
             val tf = tStep / 6f
@@ -1314,7 +1314,7 @@ class MarineCreatureRenderer {
         val wingLeadX = halfL * (0.16f + rootWave * 0.03f)
         val wingTipX = -halfL * (0.08f + tipWave * 0.05f)
 
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(halfL * 0.58f, rootWave * halfH * 0.05f)
         bodyPath.cubicTo(
             halfL * 0.34f, upperMidY * 0.55f,
@@ -1357,12 +1357,12 @@ class MarineCreatureRenderer {
         if (marking == MarkingStyle.NONE) {
             strokePaint.color = (bodyColor and 0x00FFFFFF) or (outlineAlpha shl 24)
             strokePaint.strokeWidth = (lengthPx * 0.015f).coerceIn(1.2f, 2.5f)
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(halfL * 0.50f, -halfH * 0.14f)
             finPath.quadTo(halfL * 0.72f, -halfH * 0.24f, halfL * 0.82f, -halfH * 0.08f)
             canvas.drawPath(finPath, strokePaint)
 
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(halfL * 0.50f, halfH * 0.14f)
             finPath.quadTo(halfL * 0.72f, halfH * 0.24f, halfL * 0.82f, halfH * 0.08f)
             canvas.drawPath(finPath, strokePaint)
@@ -1405,7 +1405,7 @@ class MarineCreatureRenderer {
         val tentCount = if (isBatterySaver) 2 else 4
         for (t in 0 until tentCount) {
             val baseOffY = ((t / (tentCount - 1f).coerceAtLeast(1f)) - 0.5f) * halfH * 1.1f
-            finPath.reset()
+            finPath.rewind()
             finPath.moveTo(-halfL * 0.05f, baseOffY * 0.6f)
             for (s in 1..5) {
                 val sf = s / 5f
@@ -1417,7 +1417,7 @@ class MarineCreatureRenderer {
         }
 
         // Streamlined torpedo mantle (solid occlusion!)
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(halfL * 0.92f, 0f)
         bodyPath.quadTo(halfL * 0.45f, -halfH * 0.95f * pulse, -halfL * 0.08f, -halfH * 0.55f)
         bodyPath.lineTo(-halfL * 0.08f, halfH * 0.55f)
@@ -1475,7 +1475,7 @@ class MarineCreatureRenderer {
                 val kneeY = baseY - halfH * 0.18f + step * 0.5f
                 val footX = sSign * (halfL * (0.98f - frac * 0.12f))
                 val footY = halfH * 0.85f + step
-                finPath.reset()
+                finPath.rewind()
                 finPath.moveTo(baseX, baseY)
                 finPath.lineTo(kneeX, kneeY)
                 finPath.lineTo(footX, footY)
@@ -1496,7 +1496,7 @@ class MarineCreatureRenderer {
             canvas.drawLine(armStartX, armStartY, clawX, clawY + halfH * 0.22f, strokePaint)
 
             // Pincer crescent
-            accentPath.reset()
+            accentPath.rewind()
             accentPath.moveTo(clawX, clawY + halfH * 0.22f)
             accentPath.quadTo(clawX + sSign * halfL * 0.18f, clawY - halfH * 0.18f, clawX - sSign * halfL * clawGap, clawY - halfH * 0.26f)
             accentPath.quadTo(clawX - sSign * halfL * 0.02f, clawY + halfH * 0.05f, clawX, clawY + halfH * 0.22f)
@@ -1506,7 +1506,7 @@ class MarineCreatureRenderer {
         }
 
         // Solid domed oval carapace
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(-shellRx, shellRy * 0.12f)
         bodyPath.quadTo(-shellRx * 0.88f, -shellRy * 1.05f, 0f, -shellRy * 1.05f)
         bodyPath.quadTo(shellRx * 0.88f, -shellRy * 1.05f, shellRx, shellRy * 0.12f)
@@ -1558,12 +1558,12 @@ class MarineCreatureRenderer {
         strokePaint.color = (accentColor and 0x00FFFFFF) or (outlineAlpha shl 24)
 
         // Long graceful sweeping antennae arching forward
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.56f, -halfH * 0.15f)
         finPath.quadTo(halfL * 0.92f, -halfH * (0.95f + sway * 0.22f), halfL * 1.25f, -halfH * (0.45f - sway * 0.30f))
         canvas.drawPath(finPath, strokePaint)
 
-        finPath.reset()
+        finPath.rewind()
         finPath.moveTo(halfL * 0.58f, 0f)
         finPath.quadTo(halfL * 0.96f, -halfH * (0.38f - sway * 0.18f), halfL * 1.18f, halfH * (0.18f + sway * 0.22f))
         canvas.drawPath(finPath, strokePaint)
@@ -1577,7 +1577,7 @@ class MarineCreatureRenderer {
         }
 
         // Fan tail at rear
-        accentPath.reset()
+        accentPath.rewind()
         accentPath.moveTo(-halfL * 0.62f, halfH * 0.28f)
         accentPath.quadTo(-halfL * 0.95f, halfH * (0.10f + sway * 0.18f), -halfL * 0.98f, halfH * 0.55f)
         accentPath.quadTo(-halfL * 0.78f, halfH * 0.65f, -halfL * 0.58f, halfH * 0.42f)
@@ -1587,7 +1587,7 @@ class MarineCreatureRenderer {
         canvas.drawPath(accentPath, strokePaint)
 
         // Arched segmented shrimp torso (solid occlusion!)
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(halfL * 0.66f, 0f)
         bodyPath.quadTo(halfL * 0.12f, -halfH * 0.92f, -halfL * 0.66f, halfH * 0.34f)
         bodyPath.quadTo(-halfL * 0.02f, -halfH * 0.08f, halfL * 0.52f, halfH * 0.28f)
@@ -1631,7 +1631,7 @@ class MarineCreatureRenderer {
         strokePaint.color = (accentColor and 0x00FFFFFF) or (outlineAlpha shl 24)
 
         // Soft gliding foot underneath
-        accentPath.reset()
+        accentPath.rewind()
         accentPath.moveTo(-halfL * 0.45f, halfH * 0.58f)
         accentPath.quadTo(halfL * 0.20f, halfH * 0.30f, halfL * 0.78f, halfH * 0.42f)
         accentPath.quadTo(halfL * 0.55f, halfH * 0.80f, -halfL * 0.45f, halfH * 0.68f)
@@ -1645,7 +1645,7 @@ class MarineCreatureRenderer {
         canvas.drawLine(halfL * 0.54f, halfH * 0.38f, halfL * 0.74f, -halfH * 0.02f - feelerSway, strokePaint)
 
         // Coiled conical spiral conch shell (solid occlusion!)
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(-halfL * 0.82f, halfH * 0.25f)
         bodyPath.quadTo(-halfL * 0.30f, -halfH * 0.96f, halfL * 0.36f, -halfH * 0.55f)
         bodyPath.quadTo(halfL * 0.65f, -halfH * 0.05f, halfL * 0.35f, halfH * 0.52f)
@@ -1688,7 +1688,7 @@ class MarineCreatureRenderer {
         val bellRy = halfH * (0.68f - 0.12f * pulse)
 
         // Pulsing translucent dome bell
-        bodyPath.reset()
+        bodyPath.rewind()
         bodyPath.moveTo(-bellRx, 0f)
         bodyPath.quadTo(-bellRx * 0.92f, -bellRy * 1.45f, 0f, -bellRy * 1.45f)
         bodyPath.quadTo(bellRx * 0.92f, -bellRy * 1.45f, bellRx, 0f)

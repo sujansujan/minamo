@@ -55,7 +55,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var navSet: TextView
     private lateinit var navAbout: TextView
 
-    private lateinit var asciiPondView: AsciiPondView
+    private lateinit var minamoPreviewView: MinamoPreviewView
     private lateinit var textSolarBar: TextView
     private lateinit var btnSolarLive: TextView
     private lateinit var btnFullscreenPreview: TextView
@@ -182,28 +182,28 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (activeTab == 1) {
-            asciiPondView.startAnimation()
+            minamoPreviewView.startAnimation()
         } else {
-            asciiPondView.stopAnimation()
+            minamoPreviewView.stopAnimation()
         }
         refreshUi()
     }
 
     override fun onPause() {
-        asciiPondView.stopAnimation()
+        minamoPreviewView.stopAnimation()
         super.onPause()
     }
 
     override fun onStop() {
-        asciiPondView.stopAnimation()
-        asciiPondView.releaseCaches()
+        minamoPreviewView.stopAnimation()
+        minamoPreviewView.releaseCaches()
         super.onStop()
     }
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
-        asciiPondView.stopAnimation()
-        asciiPondView.releaseCaches()
+        minamoPreviewView.stopAnimation()
+        minamoPreviewView.releaseCaches()
         super.onDestroy()
     }
 
@@ -233,7 +233,7 @@ class SettingsActivity : AppCompatActivity() {
         navSet = findViewById(R.id.navSet)
         navAbout = findViewById(R.id.navAbout)
 
-        asciiPondView = findViewById(R.id.asciiPondView)
+        minamoPreviewView = findViewById(R.id.minamoPreviewView)
         textSolarBar = findViewById(R.id.textSolarBar)
         btnSolarLive = findViewById(R.id.btnSolarLive)
         btnFullscreenPreview = findViewById(R.id.btnFullscreenPreview)
@@ -309,7 +309,7 @@ class SettingsActivity : AppCompatActivity() {
         navSet.setOnClickListener { haptic(it); switchTab(2) }
         navAbout.setOnClickListener { haptic(it); switchTab(3) }
 
-        asciiPondView.onSpeciesRandomized = { speciesStr, timeLabel ->
+        minamoPreviewView.onSpeciesRandomized = { speciesStr, timeLabel ->
             if (currentConfig.sceneBiome != SceneBiome.AQUARIUM) {
                 textBiomeStatus.text = "biome ... " + speciesStr
                 textBiomeStatus.contentDescription = "Active ocean biome: " + speciesStr
@@ -317,13 +317,13 @@ class SettingsActivity : AppCompatActivity() {
             textHeaderClockTag.text = "[" + timeLabel + "]"
         }
 
-        asciiPondView.onWaferDroppedListener = {
+        minamoPreviewView.onWaferDroppedListener = {
             val cGood = ContextCompat.getColor(this, R.color.ascii_good)
             textHuntStatus.setTextColor(cGood)
             textHuntStatus.text = "event ... [@] algae wafer dropped for bottom feeders"
         }
 
-        asciiPondView.simulation.onCrownLevelUpListener = { speciesName ->
+        minamoPreviewView.simulation.onCrownLevelUpListener = { speciesName ->
             repository.recordCrownKoiLevelUp(speciesName)
             val cGold = ContextCompat.getColor(this, R.color.ascii_accent3)
             textHuntStatus.setTextColor(cGold)
@@ -331,7 +331,7 @@ class SettingsActivity : AppCompatActivity() {
             updateTelemetryBox()
         }
 
-        asciiPondView.simulation.onLegendarySightingListener = { legName ->
+        minamoPreviewView.simulation.onLegendarySightingListener = { legName ->
             repository.recordLegendarySighting(legName)
             val cGold = ContextCompat.getColor(this, R.color.ascii_accent3)
             textHuntStatus.setTextColor(cGold)
@@ -339,7 +339,7 @@ class SettingsActivity : AppCompatActivity() {
             updateTelemetryBox()
         }
 
-        asciiPondView.simulation.onHuntOutcomeListener = { caught, predName, preyName ->
+        minamoPreviewView.simulation.onHuntOutcomeListener = { caught, predName, preyName ->
             if (caught) {
                 repository.recordCatchEvent(predName, preyName)
                 val cErr = ContextCompat.getColor(this, R.color.ascii_error)
@@ -358,10 +358,10 @@ class SettingsActivity : AppCompatActivity() {
             contentDescription = "Shuffle ocean wildlife or refresh betta aquarium"
             setOnClickListener {
                 haptic(it)
-                val visitor = asciiPondView.shuffleEcosystem()
+                val visitor = minamoPreviewView.shuffleEcosystem()
                 textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_accent2))
                 if (currentConfig.sceneBiome == SceneBiome.AQUARIUM) {
-                    textBiomeStatus.text = "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
+                    textBiomeStatus.text = "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
                     textHuntStatus.text = "aquarium ... ~ refreshed bettas & tankmates!"
                 } else {
                     textHuntStatus.text = "ocean ... ~ " + visitor + " gliding past window"
@@ -377,14 +377,14 @@ class SettingsActivity : AppCompatActivity() {
                     if (!currentConfig.enableCatVisitor) {
                         updateConfig(currentConfig.copy(enableCatVisitor = true))
                     }
-                    val catEvent = asciiPondView.summonPredatorNow()
+                    val catEvent = minamoPreviewView.summonPredatorNow()
                     textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
                     textHuntStatus.text = "aquarium ... ! " + catEvent
                 } else {
                     if (!currentConfig.huntMode.isEnabled) {
                         updateConfig(currentConfig.copy(huntMode = HuntMode.NATURAL))
                     }
-                    val predName = asciiPondView.summonPredatorNow()
+                    val predName = minamoPreviewView.summonPredatorNow()
                     textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
                     textHuntStatus.text = "event ... ! " + predName + " hunting"
                 }
@@ -406,9 +406,9 @@ class SettingsActivity : AppCompatActivity() {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                     val w = v.width.coerceAtLeast(1).toFloat()
                     val frac = (event.x / w).coerceIn(0f, 0.999f)
-                    asciiPondView.previewHourOverride = frac * 24.0f
+                    minamoPreviewView.previewHourOverride = frac * 24.0f
                     updateSolarScrubberUi()
-                    asciiPondView.invalidate()
+                    minamoPreviewView.invalidate()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -420,9 +420,9 @@ class SettingsActivity : AppCompatActivity() {
         }
         btnSolarLive.setOnClickListener {
             haptic(it)
-            asciiPondView.previewHourOverride = null
+            minamoPreviewView.previewHourOverride = null
             updateSolarScrubberUi()
-            asciiPondView.invalidate()
+            minamoPreviewView.invalidate()
         }
         btnFullscreenPreview.setOnClickListener {
             haptic(it)
@@ -638,9 +638,9 @@ class SettingsActivity : AppCompatActivity() {
         screenAbout.visibility = if (tab == 3) View.VISIBLE else View.GONE
 
         if (tab == 1) {
-            asciiPondView.startAnimation()
+            minamoPreviewView.startAnimation()
         } else {
-            asciiPondView.stopAnimation()
+            minamoPreviewView.stopAnimation()
         }
 
         textHeaderPath.text = when (tab) {
@@ -685,7 +685,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateSolarScrubberUi() {
-        val overrideH = asciiPondView.previewHourOverride
+        val overrideH = minamoPreviewView.previewHourOverride
         val snap = TimeOfDayPalette.resolve(
             mode = currentConfig.timeCycleMode,
             family = currentConfig.paletteFamily,
@@ -715,14 +715,14 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshUi() {
-        asciiPondView.config = currentConfig
+        minamoPreviewView.config = currentConfig
         updateSolarScrubberUi()
         val isAquarium = currentConfig.sceneBiome == SceneBiome.AQUARIUM
 
         textBiomeStatus.text = if (isAquarium) {
-            "aquarium ... " + asciiPondView.simulation.activeAquariumSummary
+            "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
         } else {
-            "biome ... " + asciiPondView.simulation.activeSpeciesSummary
+            "biome ... " + minamoPreviewView.simulation.activeSpeciesSummary
         }
         textPondBoxTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN WINDOW · tap water to feed"
@@ -857,7 +857,7 @@ class SettingsActivity : AppCompatActivity() {
         currentConfig = newConfig
         repository.saveConfig(newConfig)
         refreshUi()
-        asciiPondView.invalidate()
+        minamoPreviewView.invalidate()
     }
 
     private fun showUndoBanner(msg: String) {

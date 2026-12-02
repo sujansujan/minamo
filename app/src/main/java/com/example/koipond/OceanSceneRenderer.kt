@@ -123,7 +123,7 @@ class OceanSceneRenderer {
         strokePaint.color = (celestialColor and 0x00FFFFFF) or (strokeAlpha shl 24)
         strokePaint.strokeWidth = (r * 0.085f).coerceIn(1.2f, 2.2f)
 
-        shapePath.reset()
+        shapePath.rewind()
         when (lunarPhaseIndex) {
             0 -> {
                 // Waxing Crescent (right curve lit)
@@ -193,7 +193,7 @@ class OceanSceneRenderer {
         val hh = widthPx * 0.22f
         if (cx + hw < -12f || cx - hw > canvas.width + 12f) return
 
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hw * 0.85f, cy + hh * 0.45f)
         shapePath.quadTo(cx - hw * 1.05f, cy - hh * 0.15f, cx - hw * 0.50f, cy - hh * 0.35f)
         shapePath.quadTo(cx - hw * 0.25f, cy - hh * 1.25f, cx + hw * 0.18f, cy - hh * 0.88f)
@@ -237,7 +237,7 @@ class OceanSceneRenderer {
         strokePaint.color = (birdColor and 0x00FFFFFF) or ((if (calmScrim) 135 else 205) shl 24)
         strokePaint.strokeWidth = (spanPx * 0.055f).coerceIn(1.2f, 2.2f)
 
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hs, cy - tipLift)
         shapePath.quadTo(cx - hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx, cy + bodyBob)
         shapePath.quadTo(cx + hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx + hs, cy - tipLift)
@@ -266,7 +266,7 @@ class OceanSceneRenderer {
         strokePaint.color = (boatColor and 0x00FFFFFF) or (190 shl 24)
 
         // Main billowing triangular sail
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx, baseY - mastH)
         shapePath.quadTo(cx + hw * 0.65f, baseY - mastH * 0.52f, cx + hw * 0.82f, baseY - mastH * 0.16f)
         shapePath.lineTo(cx, baseY - mastH * 0.16f)
@@ -276,7 +276,7 @@ class OceanSceneRenderer {
         canvas.drawPath(shapePath, strokePaint)
 
         // Smaller front jib sail
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx - 1.5f, baseY - mastH * 0.85f)
         detailPath.quadTo(cx - hw * 0.52f, baseY - mastH * 0.48f, cx - hw * 0.72f, baseY - mastH * 0.18f)
         detailPath.lineTo(cx - 1.5f, baseY - mastH * 0.18f)
@@ -286,7 +286,7 @@ class OceanSceneRenderer {
         canvas.drawPath(detailPath, strokePaint)
 
         // Hull resting cleanly on the horizon
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hw, baseY - mastH * 0.14f)
         shapePath.lineTo(cx + hw, baseY - mastH * 0.14f)
         shapePath.quadTo(cx + hw * 0.75f, baseY + 2f, cx + hw * 0.55f, baseY + 2f)
@@ -330,14 +330,14 @@ class OceanSceneRenderer {
             if (!isTrueBlackOled) {
                 val beamAlpha = if (extraFlash) 76 else 42
                 fillPaint.color = (beaconColor and 0x00FFFFFF) or (beamAlpha shl 24)
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(cx, beamY)
                 shapePath.lineTo(cx - beamSpread, beamY - heightPx * 0.30f)
                 shapePath.lineTo(cx - beamSpread, beamY + heightPx * 0.26f)
                 shapePath.close()
                 canvas.drawPath(shapePath, fillPaint)
 
-                shapePath.reset()
+                shapePath.rewind()
                 shapePath.moveTo(cx, beamY)
                 shapePath.lineTo(cx + beamSpread * 0.72f, beamY - heightPx * 0.24f)
                 shapePath.lineTo(cx + beamSpread * 0.72f, beamY + heightPx * 0.20f)
@@ -355,7 +355,7 @@ class OceanSceneRenderer {
         strokePaint.color = (towerColor and 0x00FFFFFF) or (195 shl 24)
 
         // Rocky coastal headland mound
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - baseW, waterY + 2f)
         shapePath.quadTo(cx - baseW * 0.45f, waterY - heightPx * 0.32f, cx, waterY - heightPx * 0.26f)
         shapePath.quadTo(cx + baseW * 0.55f, waterY - heightPx * 0.30f, cx + baseW * 0.85f, waterY + 2f)
@@ -365,7 +365,7 @@ class OceanSceneRenderer {
         canvas.drawPath(shapePath, strokePaint)
 
         // Tapered lighthouse tower
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - towerW * 0.72f, waterY - heightPx * 0.22f)
         shapePath.lineTo(cx - towerW * 0.44f, topY + heightPx * 0.20f)
         shapePath.lineTo(cx + towerW * 0.44f, topY + heightPx * 0.20f)
@@ -376,7 +376,7 @@ class OceanSceneRenderer {
         canvas.drawPath(shapePath, strokePaint)
 
         // Lantern room dome cap
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx - towerW * 0.56f, topY + heightPx * 0.20f)
         detailPath.quadTo(cx, topY - heightPx * 0.02f, cx + towerW * 0.56f, topY + heightPx * 0.20f)
         detailPath.close()
@@ -416,12 +416,12 @@ class OceanSceneRenderer {
         strokePaint.color = (bubbleColor and 0x00FFFFFF) or ((185f * arch).toInt().coerceIn(30, 200) shl 24)
 
         // Twin graceful parabolic fountain arcs!
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx, waterY)
         shapePath.quadTo(cx - spread * 0.15f, waterY - h * 0.95f, cx - spread, waterY - h * 0.65f)
         canvas.drawPath(shapePath, strokePaint)
 
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx, waterY)
         detailPath.quadTo(cx + spread * 0.15f, waterY - h * 0.95f, cx + spread, waterY - h * 0.65f)
         canvas.drawPath(detailPath, strokePaint)
@@ -471,7 +471,7 @@ class OceanSceneRenderer {
 
         // Translucent silky-smooth forewing & hindwing pair
         strokePaint.strokeWidth = 1.05f
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx + dir * sizePx * 0.08f, cy)
         shapePath.quadTo(cx - dir * sizePx * 0.12f, cy - sizePx * 0.54f + wingBeat, cx - dir * sizePx * 0.36f, cy - sizePx * 0.28f + wingBeat)
         shapePath.close()
@@ -481,7 +481,7 @@ class OceanSceneRenderer {
         }
         canvas.drawPath(shapePath, strokePaint)
 
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx + dir * sizePx * 0.08f, cy)
         detailPath.quadTo(cx + dir * sizePx * 0.30f, cy - sizePx * 0.44f - rearBeat, cx + dir * sizePx * 0.02f, cy - sizePx * 0.18f - rearBeat)
         detailPath.close()
@@ -511,7 +511,7 @@ class OceanSceneRenderer {
         isTrueBlackOled: Boolean
     ) {
         if (cols < 4) return
-        shapePath.reset()
+        shapePath.rewind()
         val ampPx = cellHeightPx * 0.42f
         val step = 2
         var first = true
@@ -580,14 +580,14 @@ class OceanSceneRenderer {
             val rx = cx + rIdx * (hw * 0.28f)
             val rootLen = widthPx * (0.55f + (if (rIdx == 0) 0.22f else 0f))
             val sway = sin(simTime * 1.5f + rIdx * 1.2f) * (hw * 0.18f)
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(rx, waterY + hh * 0.4f)
             detailPath.quadTo(rx + sway, waterY + rootLen * 0.55f, rx - sway * 0.7f, waterY + rootLen)
             canvas.drawPath(detailPath, strokePaint)
         }
 
         // Organic notched floating lily pad disc
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx + hw * 0.22f, waterY - hh * 0.15f)
         shapePath.lineTo(cx + hw, waterY - hh * 0.45f)
         shapePath.quadTo(cx + hw * 0.70f, waterY - hh * 1.15f, cx, waterY - hh * 1.10f)
@@ -610,7 +610,7 @@ class OceanSceneRenderer {
             strokePaint.color = (lotusColor and 0x00FFFFFF) or (225 shl 24)
             for (p in -1..1) {
                 val tilt = p * fw * 0.42f
-                detailPath.reset()
+                detailPath.rewind()
                 detailPath.moveTo(cx, waterY - hh * 0.2f)
                 detailPath.quadTo(cx + tilt - fw * 0.28f, waterY - fh * 0.75f, cx + tilt, waterY - fh * (if (p == 0) 1.05f else 0.82f))
                 detailPath.quadTo(cx + tilt + fw * 0.28f, waterY - fh * 0.75f, cx, waterY - hh * 0.2f)
@@ -640,7 +640,7 @@ class OceanSceneRenderer {
             val rx = baseX + (i - 2) * (heightPx * 0.16f)
             val h = heightPx * (0.68f + (i % 3) * 0.18f)
             val sway = sin(simTime * 1.35f + i * 0.85f) * (heightPx * 0.14f)
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(rx, waterY + 3f)
             shapePath.quadTo(rx + sway * 0.4f, waterY - h * 0.55f, rx + sway, waterY - h)
             canvas.drawPath(shapePath, strokePaint)
@@ -669,7 +669,7 @@ class OceanSceneRenderer {
         val rh = widthPx * 0.24f
 
         // Smooth mossy shoreline rock
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hw, waterY + 2f)
         shapePath.quadTo(cx - hw * 0.72f, waterY - rh * 1.15f, cx, waterY - rh)
         shapePath.quadTo(cx + hw * 0.78f, waterY - rh * 1.05f, cx + hw, waterY + 2f)
@@ -695,7 +695,7 @@ class OceanSceneRenderer {
         val baseY = waterY - rh * 0.85f
 
         // Sculpted Frog or Basking Pond Turtle perched on the rock
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - aW * 0.5f, baseY)
         shapePath.quadTo(cx - aW * 0.45f, baseY - aH * 1.25f, cx, baseY - aH * 1.15f)
         shapePath.quadTo(cx + aW * 0.45f, baseY - aH * 1.25f, cx + aW * 0.5f, baseY)
@@ -742,7 +742,7 @@ class OceanSceneRenderer {
 
         if (isPaperBoat) {
             // Crisp origami paper boat silhouette
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(cx - hw, waterY - hh * 0.28f)
             shapePath.lineTo(cx + hw, waterY - hh * 0.28f)
             shapePath.lineTo(cx + hw * 0.62f, waterY + 2f)
@@ -751,7 +751,7 @@ class OceanSceneRenderer {
             canvas.drawPath(shapePath, fillPaint)
             canvas.drawPath(shapePath, strokePaint)
 
-            detailPath.reset()
+            detailPath.rewind()
             detailPath.moveTo(cx - hw * 0.45f, waterY - hh * 0.28f)
             detailPath.lineTo(cx, waterY - hh * 1.15f)
             detailPath.lineTo(cx + hw * 0.45f, waterY - hh * 0.28f)
@@ -760,7 +760,7 @@ class OceanSceneRenderer {
             canvas.drawPath(detailPath, strokePaint)
         } else {
             // Curved floating autumn leaf
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(cx - hw * 0.85f, waterY)
             shapePath.quadTo(cx, waterY - hh * 0.72f, cx + hw * 0.85f, waterY - hh * 0.12f)
             shapePath.quadTo(cx, waterY + hh * 0.42f, cx - hw * 0.85f, waterY)
@@ -787,15 +787,18 @@ class OceanSceneRenderer {
     ) {
         val w = canvas.width.toFloat()
         val h = canvas.height.toFloat()
-        shapePath.reset()
+        shapePath.rewind()
+        detailPath.rewind()
         shapePath.moveTo(0f, h)
         val steps = 20
+        val invSteps = 1f / steps.toFloat()
         for (i in 0..steps) {
-            val frac = i / steps.toFloat()
+            val frac = i * invSteps
             val x = frac * w
-            val ridge = sin(frac * freq + phaseShift) * amplitudePx +
+            val y = baseY + sin(frac * freq + phaseShift) * amplitudePx +
                 cos(frac * freq * 1.7f - phaseShift * 0.6f) * (amplitudePx * 0.42f)
-            shapePath.lineTo(x, baseY + ridge)
+            shapePath.lineTo(x, y)
+            if (i == 0) detailPath.moveTo(x, y) else detailPath.lineTo(x, y)
         }
         shapePath.lineTo(w, h)
         shapePath.close()
@@ -806,14 +809,6 @@ class OceanSceneRenderer {
         }
 
         // Delicate upper contour line only
-        detailPath.reset()
-        for (i in 0..steps) {
-            val frac = i / steps.toFloat()
-            val x = frac * w
-            val ridge = sin(frac * freq + phaseShift) * amplitudePx +
-                cos(frac * freq * 1.7f - phaseShift * 0.6f) * (amplitudePx * 0.42f)
-            if (i == 0) detailPath.moveTo(x, baseY + ridge) else detailPath.lineTo(x, baseY + ridge)
-        }
         strokePaint.color = (ridgeColor and 0x00FFFFFF) or ((fillAlphaMix * 320f).toInt().coerceIn(38, 120) shl 24)
         strokePaint.strokeWidth = 1.2f
         canvas.drawPath(detailPath, strokePaint)
@@ -830,7 +825,7 @@ class OceanSceneRenderer {
         isLightSurface: Boolean,
         isTrueBlackOled: Boolean
     ) {
-        if (isTrueBlackOled) return
+        if (isTrueBlackOled || rayCount <= 0) return
         val w = canvas.width.toFloat()
         val rayAlpha = when {
             calmScrim -> 14
@@ -839,19 +834,19 @@ class OceanSceneRenderer {
         }
         fillPaint.color = (sunRayColor and 0x00FFFFFF) or (rayAlpha shl 24)
         val depth = (floorY - waterY) * 0.85f
+        val slant = depth * 0.34f
+        shapePath.rewind()
         for (r in 0 until rayCount) {
             val topX = w * (0.14f + r * 0.24f) + sin(simTime * 0.35f + r * 1.4f) * (w * 0.025f)
             val topW = w * (0.045f + (r % 2) * 0.018f)
-            val slant = depth * 0.34f
             val botW = topW * 1.85f
-            shapePath.reset()
             shapePath.moveTo(topX, waterY)
             shapePath.lineTo(topX + topW, waterY)
             shapePath.lineTo(topX + slant + botW, waterY + depth)
             shapePath.lineTo(topX + slant, waterY + depth)
             shapePath.close()
-            canvas.drawPath(shapePath, fillPaint)
         }
+        canvas.drawPath(shapePath, fillPaint)
     }
 
     fun drawSeabedPebbles(
@@ -870,10 +865,8 @@ class OceanSceneRenderer {
         strokePaint.strokeWidth = 1.2f
         fillPaint.color = solidTint(waterBgDeep, pebbleColor, 0.32f, isTrueBlackOled)
 
-        val prevSize = textPaint.textSize
-        textPaint.textSize = (prevSize * 0.72f).coerceAtLeast(8f)
-        textPaint.color = pebbleColor
-
+        // Batch all 13 sculpted seabed pebbles into 1 fill + 1 stroke Path draw (cuts 26 drawPath calls -> 2!)
+        shapePath.rewind()
         for (i in -1..count) {
             val hash = ((i * 73 + 19) and 0x7FFFFFFF)
             val px = i * spacing + (hash % 23) - parallaxPx
@@ -881,15 +874,25 @@ class OceanSceneRenderer {
             val ry = rx * (0.36f + (hash % 3) * 0.06f)
             val py = floorY + (hash % 3) * 4f
 
-            shapePath.reset()
             shapePath.moveTo(px - rx, py + ry * 0.3f)
             shapePath.quadTo(px - rx * 0.65f, py - ry * 1.05f, px, py - ry)
             shapePath.quadTo(px + rx * 0.75f, py - ry * 0.95f, px + rx, py + ry * 0.3f)
             shapePath.quadTo(px, py + ry * 0.72f, px - rx, py + ry * 0.3f)
             shapePath.close()
-            canvas.drawPath(shapePath, fillPaint)
-            canvas.drawPath(shapePath, strokePaint)
+        }
+        canvas.drawPath(shapePath, fillPaint)
+        canvas.drawPath(shapePath, strokePaint)
+
+        val prevSize = textPaint.textSize
+        textPaint.textSize = (prevSize * 0.72f).coerceAtLeast(8f)
+        textPaint.color = pebbleColor
+        for (i in -1..count) {
             if (i % 2 == 0) {
+                val hash = ((i * 73 + 19) and 0x7FFFFFFF)
+                val px = i * spacing + (hash % 23) - parallaxPx
+                val rx = spacing * (0.28f + (hash % 5) * 0.045f)
+                val ry = rx * (0.36f + (hash % 3) * 0.06f)
+                val py = floorY + (hash % 3) * 4f
                 drawChar(canvas, ':', px - textPaint.textSize * 0.25f, py + ry * 0.15f, textPaint)
             }
         }
@@ -915,7 +918,7 @@ class OceanSceneRenderer {
             val frac = (b / (branches - 1f)) - 0.5f
             val tipX = cx + frac * heightPx * 1.15f
             val tipY = floorY - heightPx * (0.72f + (1f - kotlin.math.abs(frac) * 1.1f) * 0.35f)
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(cx + frac * heightPx * 0.18f, floorY)
             shapePath.quadTo(cx + frac * heightPx * 0.55f, floorY - heightPx * 0.45f, tipX, tipY)
             canvas.drawPath(shapePath, strokePaint)
@@ -971,7 +974,7 @@ class OceanSceneRenderer {
             val sway = (sin(simTime * 2.0f + t * 0.9f) + oceanCurrent * 0.45f) * (heightPx * 0.22f)
             val tx = cx + frac * baseW * 1.45f + sway
             val ty = floorY - heightPx * (0.78f + (1f - kotlin.math.abs(frac)) * 0.28f)
-            shapePath.reset()
+            shapePath.rewind()
             shapePath.moveTo(bx, floorY - baseH * 0.5f)
             shapePath.quadTo(bx + sway * 0.5f, floorY - heightPx * 0.48f, tx, ty)
             canvas.drawPath(shapePath, strokePaint)
@@ -979,7 +982,7 @@ class OceanSceneRenderer {
         }
 
         // Rounded fleshy anemone base cup
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - baseW * 0.45f, floorY + 2f)
         shapePath.quadTo(cx - baseW * 0.55f, floorY - baseH, cx, floorY - baseH)
         shapePath.quadTo(cx + baseW * 0.55f, floorY - baseH, cx + baseW * 0.45f, floorY + 2f)
@@ -1010,7 +1013,7 @@ class OceanSceneRenderer {
         strokePaint.color = (shellColor and 0x00FFFFFF) or (210 shl 24)
 
         // Upper hinged fluted shell valve
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hw, floorY - hh * 0.15f)
         shapePath.quadTo(cx - hw * 0.35f, floorY - hh - openLift, cx, floorY - hh * 0.95f - openLift)
         shapePath.quadTo(cx + hw * 0.35f, floorY - hh - openLift, cx + hw, floorY - hh * 0.15f)
@@ -1028,7 +1031,7 @@ class OceanSceneRenderer {
         }
 
         // Lower resting fluted shell valve
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx - hw, floorY - hh * 0.15f)
         detailPath.quadTo(cx, floorY + hh * 0.72f, cx + hw, floorY - hh * 0.15f)
         detailPath.quadTo(cx, floorY + hh * 0.10f, cx - hw, floorY - hh * 0.15f)
@@ -1099,7 +1102,7 @@ class OceanSceneRenderer {
         }
 
         // Pedestal base
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(cx - hw * 0.85f, floorY + 2f)
         shapePath.lineTo(cx - hw * 0.42f, boxBotY)
         shapePath.lineTo(cx + hw * 0.42f, boxBotY)
@@ -1118,7 +1121,7 @@ class OceanSceneRenderer {
 
         // Curved Japanese Toro pagoda roof cap!
         strokePaint.color = (stoneColor and 0x00FFFFFF) or (210 shl 24)
-        detailPath.reset()
+        detailPath.rewind()
         detailPath.moveTo(cx - hw * 1.05f, roofY + heightPx * 0.08f)
         detailPath.quadTo(cx - hw * 0.35f, roofY - heightPx * 0.04f, cx, roofY - heightPx * 0.28f)
         detailPath.quadTo(cx + hw * 0.35f, roofY - heightPx * 0.04f, cx + hw * 1.05f, roofY + heightPx * 0.08f)
@@ -1153,7 +1156,7 @@ class OceanSceneRenderer {
         val segs = if (isBatterySaver) 6 else 9
         val ribbonHalfW = (cellWidthPx * 0.42f).coerceIn(3.5f, 7.5f)
 
-        shapePath.reset()
+        shapePath.rewind()
         shapePath.moveTo(baseX - ribbonHalfW * 0.55f, rootY)
 
         // Left edge going up
@@ -1253,7 +1256,7 @@ class OceanSceneRenderer {
             val speed = 0.85f + layer * 0.25f
             val freq = 3.8f + layer * 1.4f
 
-            shapePath.reset()
+            shapePath.rewind()
             for (i in 0..segs) {
                 val frac = i / segs.toFloat()
                 val x = frac * w
@@ -1279,7 +1282,7 @@ class OceanSceneRenderer {
             }
 
             // Luminous flowing upper aurora edge + delicate ASCII shimmer
-            detailPath.reset()
+            detailPath.rewind()
             for (i in 0..segs) {
                 val frac = i / segs.toFloat()
                 val x = frac * w
