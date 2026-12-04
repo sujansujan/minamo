@@ -101,9 +101,11 @@ open class MinamoWallpaperService : WallpaperService() {
         private var renderHandler: Handler? = null
         private var renderChoreographer: Choreographer? = null
 
-        // Native OpenGL ES 2.0 GPU Engine (Betta Aquarium at full native resolution, zero HWUI bloat!)
+        // Native OpenGL ES 2.0 GPU Engine (Both Betta Aquarium & Ocean Window — zero HWUI/RenderThread bloat!)
         private val glesHost = MinamoGlesHost()
         private val aquariumGlesRenderer = AquariumGlesRenderer()
+        private val oceanGlesRenderer = OceanGlesRenderer()
+        private var lastGlesBiome: SceneBiome? = null
         private var lastHintedFps = -1
 
         // Hybrid GPU-blit renderer (used for Ocean scene until GLES Ocean migration + fallback)
@@ -240,7 +242,7 @@ open class MinamoWallpaperService : WallpaperService() {
 
         private fun computeRenderDimensions(w: Int, h: Int, eco: Boolean = isEcoActive(currentConfig)) {
             lastRenderEco = eco
-            val maxW = if (eco) 480 else 640
+            val maxW = if (eco) 512 else 720
             if (w > maxW) {
                 val scale = maxW.toFloat() / w.toFloat()
                 renderWidth = ((w * scale).toInt() and 1.inv()).coerceAtLeast(320)
@@ -322,8 +324,11 @@ open class MinamoWallpaperService : WallpaperService() {
         private fun destroyGlesLocked() {
             glesHost.destroy {
                 aquariumGlesRenderer.releaseGlResources()
+                oceanGlesRenderer.releaseGlResources()
             }
             aquariumGlesRenderer.releaseGlResources()
+            oceanGlesRenderer.releaseGlResources()
+            lastGlesBiome = null
         }
 
         private fun applySurfaceFrameRateHintLocked(holder: SurfaceHolder, targetFps: Int) {
@@ -443,13 +448,17 @@ open class MinamoWallpaperService : WallpaperService() {
                 applySurfaceFrameRateHintLocked(holder, targetFps)
 
                 var renderedViaGles = false
-                if (cfg.sceneBiome == SceneBiome.AQUARIUM) {
-                    // Disconnect HardwareRenderer before attaching EGL to the same ANativeWindow!
-                    if (hwRenderer != null || frameBitmap != null) {
-                        destroyHardwareRendererLocked()
-                        releaseFrameBufferLocked()
-                    }
-                    if (glesHost.ensureReady(holder.surface)) {
+                // Disconnect HardwareRenderer before attaching EGL to the same ANativeWindow!
+                if (hwRenderer != null || frameBitmap != null) {
+                    destroyHardwareRendererLocked()
+                    releaseFrameBufferLocked()
+                }
+                if (glesHost.ensureReady(holder.surface)) {
+                    if (cfg.sceneBiome == SceneBiome.AQUARIUM) {
+                        if (lastGlesBiome == SceneBiome.OCEAN) {
+                            oceanGlesRenderer.releaseGlResources()
+                        }
+                        lastGlesBiome = SceneBiome.AQUARIUM
                         val aq = simulation.stepAquariumForGpu(
                             w = sw.toFloat(),
                             h = sh.toFloat(),
@@ -462,11 +471,35 @@ open class MinamoWallpaperService : WallpaperService() {
                             isSystemDark = systemDark
                         )
                         aquariumGlesRenderer.drawFrame(aq, sw, sh, cfg, effectiveEco, isDeviceCharging)
-                        if (glesHost.swapBuffers()) {
-                            renderedViaGles = true
-                        } else {
-                            destroyGlesLocked()
+                    } else {
+                        if (lastGlesBiome == SceneBiome.AQUARIUM) {
+                            aquariumGlesRenderer.releaseGlResources()
                         }
+                        lastGlesBiome = SceneBiome.OCEAN
+                        if (effectiveEco != lastRenderEco) {
+                            computeRenderDimensions(sw, sh, effectiveEco)
+                            simulation.configureGrid(renderWidth, renderHeight, cfg.gridDensity, cfg.waterlinePercent)
+                        }
+                        oceanGlesRenderer.drawFrame(
+                            simulation = simulation,
+                            screenW = sw,
+                            screenH = sh,
+                            renderW = renderWidth,
+                            renderH = renderHeight,
+                            dt = dt,
+                            config = cfg,
+                            parallaxX = px,
+                            parallaxY = py,
+                            isBatterySaver = effectiveEco,
+                            batteryPercent = currentBatteryPct,
+                            isSystemDark = systemDark,
+                            isCharging = isDeviceCharging
+                        )
+                    }
+                    if (glesHost.swapBuffers()) {
+                        renderedViaGles = true
+                    } else {
+                        destroyGlesLocked()
                     }
                 } else if (glesHost.isReady) {
                     destroyGlesLocked()

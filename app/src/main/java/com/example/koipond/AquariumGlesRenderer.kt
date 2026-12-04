@@ -34,7 +34,8 @@ internal class AquariumGlesRenderer {
     private var uTexLoc = -1
 
     private var texRoomBackdrop = 0
-    private var texTankLive = 0
+    private val texTankLive = IntArray(2)
+    private var tankTexSlot = 0
     private var texWhite = 0
     private var texCatOverlay = 0
 
@@ -96,14 +97,16 @@ internal class AquariumGlesRenderer {
     fun releaseGlResources() {
         val hasCtx = EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT
         if (hasCtx) {
-            val ids = intArrayOf(texRoomBackdrop, texTankLive, texWhite, texCatOverlay)
+            val ids = intArrayOf(texRoomBackdrop, texTankLive[0], texTankLive[1], texWhite, texCatOverlay)
             for (i in ids.indices) {
                 if (ids[i] != 0) GLES20.glDeleteTextures(1, ids, i)
             }
             if (program != 0) GLES20.glDeleteProgram(program)
         }
         texRoomBackdrop = 0
-        texTankLive = 0
+        texTankLive[0] = 0
+        texTankLive[1] = 0
+        tankTexSlot = 0
         texWhite = 0
         texCatOverlay = 0
         program = 0
@@ -144,7 +147,7 @@ internal class AquariumGlesRenderer {
 
         var tBmp = tankLiveBmp
         var tCanvas = tankLiveCanvas
-        val sizeChanged = (tBmp == null || tBmp.isRecycled || tCanvas == null || tankTexW != targetTankW || tankTexH != targetTankH)
+        val sizeChanged = (tBmp == null || tBmp.isRecycled || tCanvas == null || tankTexW != targetTankW || tankTexH != targetTankH || texTankLive[0] == 0)
         if (sizeChanged) {
             tBmp?.let { if (!it.isRecycled) it.recycle() }
             tBmp = Bitmap.createBitmap(targetTankW, targetTankH, Bitmap.Config.RGB_565)
@@ -153,11 +156,15 @@ internal class AquariumGlesRenderer {
             tankLiveCanvas = tCanvas
             tankTexW = targetTankW
             tankTexH = targetTankH
-            texTankLive = uploadBitmapToTexture(texTankLive, tBmp, recycleAfter = false)
+            texTankLive[0] = uploadBitmapToTexture(texTankLive[0], tBmp, recycleAfter = false)
+            texTankLive[1] = uploadBitmapToTexture(texTankLive[1], tBmp, recycleAfter = false)
+            tankTexSlot = 0
         }
 
         aq.renderLiveTankRegion(tBmp!!, tCanvas!!, config, isBatterySaver)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texTankLive)
+        val activeTankTex = texTankLive[tankTexSlot]
+        tankTexSlot = (tankTexSlot + 1) and 1
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, activeTankTex)
         GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tBmp)
 
         // 3. Composite onto native 1280x2772 display in 2–4 tiny GL draw calls!
@@ -215,7 +222,7 @@ internal class AquariumGlesRenderer {
 
         // Pass 3: Crisp live tank interior quad (1 quad!)
         pushQuad(tankX, tankY, tankX + tankW, tankY + tankH, 1f, 1f, 1f, 1f)
-        flushBatch(texTankLive)
+        flushBatch(activeTankTex)
 
         // Pass 4: Rare Cat Visitor Overlay (allocated ONLY during the ~12% rare visit, freed immediately when hidden!)
         if (aq.gpuCatActive) {

@@ -140,7 +140,7 @@ class MarineCreatureRenderer {
         val approachFactor = if (isDepthOriented && sinYaw < 0f) ((0.62f - absCos) / 0.62f).coerceIn(0f, 1f) else 0f
         val recedeFactor = if (isDepthOriented && sinYaw > 0f) ((0.62f - absCos) / 0.62f).coerceIn(0f, 1f) else 0f
         val foreshortenX = if (isDepthOriented) {
-            (0.38f + 0.62f * absCos.pow(0.72f)).coerceIn(0.38f, 1.0f)
+            (0.28f + 0.72f * absCos.pow(0.72f)).coerceIn(0.28f, 1.0f)
         } else {
             1f
         }

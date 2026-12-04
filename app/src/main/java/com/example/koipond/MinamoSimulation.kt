@@ -1277,6 +1277,7 @@ class MinamoSimulation {
 
                 val bmp = Bitmap.createBitmap(wInt, hInt, Bitmap.Config.RGB_565)
                 val bc = Canvas(bmp)
+                backdropGradPaint.isDither = true
                 val midSky = TimeOfDayPalette.lerpColor(pal.skyBg, pal.skyHorizonBg, 0.35f)
                 backdropGradPaint.shader = LinearGradient(
                     0f, 0f,
