@@ -1505,7 +1505,7 @@ class AquariumBiotopeEngine {
         // 4. Update Betta Trio (True 3D Articulated Spine + Variety-Specific Speed & Behavior!)
         val zScalePx = tankW * 0.58f
         val segLen = bettaSegLen()
-        val nightCalm = if (aqPal.isNight) 0.72f else 1.0f
+        val nightCalm = if (aqPal.isNight) 0.84f else 1.0f
 
         for (idx in 0 until activeBettaCount) {
             val b = bettas[idx]
@@ -1672,10 +1672,10 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Hide behind foreground Vallisneria or tucked under spiderwood cave arch!
-                                roll < (if (aqPal.isNight) 0.28f else 0.28f) && b.hideCooldown <= 0f -> {
+                                roll < 0.22f && b.hideCooldown <= 0f -> {
                                     b.state = BettaState.HIDE
-                                    b.stateTimer = 3.0f + rand.nextFloat() * 2.8f
-                                    b.hideCooldown = 16f + rand.nextFloat() * 12f
+                                    b.stateTimer = 2.2f + rand.nextFloat() * 1.8f
+                                    b.hideCooldown = 18f + rand.nextFloat() * 12f
                                     when (b.hideAnchorIdx) {
                                         0 -> { b.targetX = 0.10f; b.targetY = 0.56f; b.targetZ = 0.82f }
                                         1 -> { b.targetX = 0.89f; b.targetY = 0.54f; b.targetZ = 0.82f }
@@ -1683,9 +1683,9 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Lounge on broad Java Fern / Anubias hammock leaves or under frogbit roots!
-                                roll < (if (aqPal.isNight) 0.48f else 0.40f) -> {
+                                roll < (if (aqPal.isNight) 0.34f else 0.30f) -> {
                                     b.state = BettaState.REST
-                                    b.stateTimer = 2.8f + rand.nextFloat() * 2.6f
+                                    b.stateTimer = 2.0f + rand.nextFloat() * 1.8f
                                     when (b.restAnchorIdx) {
                                         0 -> { b.targetX = 0.64f; b.targetY = 0.56f; b.targetZ = 0.44f }
                                         1 -> { b.targetX = 0.44f; b.targetY = 0.64f; b.targetZ = 0.48f }
@@ -1693,30 +1693,36 @@ class AquariumBiotopeEngine {
                                     }
                                 }
                                 // Curiously inspect a shrimp or front-glass Otocinclus!
-                                roll < 0.52f && enableCleaners -> {
+                                roll < 0.44f && enableCleaners -> {
                                     b.state = BettaState.INSPECT
-                                    b.stateTimer = 2.4f + rand.nextFloat() * 1.6f
+                                    b.stateTimer = 2.2f + rand.nextFloat() * 1.4f
                                     val sh = shrimps[rand.nextInt(shrimps.size)]
                                     val sx = evalShrimpHomeX(sh.homeKind, sh.t)
                                     val sy = evalShrimpHomeY(sh.homeKind, sh.t)
-                                    b.targetX = ((sx - tankX) / tankW - 0.06f).coerceIn(0.14f, 0.86f)
-                                    b.targetY = ((sy - waterY) / waterSpanY - 0.08f).coerceIn(0.16f, 0.82f)
-                                    b.targetZ = evalShrimpHomeZ(sh.homeKind).coerceIn(0.16f, 0.76f)
+                                    b.targetX = ((sx - tankX) / tankW - 0.06f).coerceIn(0.11f, 0.89f)
+                                    b.targetY = ((sy - waterY) / waterSpanY - 0.08f).coerceIn(0.12f, 0.84f)
+                                    b.targetZ = evalShrimpHomeZ(sh.homeKind).coerceIn(0.14f, 0.78f)
                                 }
-                                roll < 0.60f -> {
+                                roll < 0.50f -> {
                                     b.state = BettaState.HOVER
-                                    b.stateTimer = 1.8f + rand.nextFloat() * 1.8f
+                                    b.stateTimer = 1.4f + rand.nextFloat() * 1.4f
                                 }
                                 else -> {
                                     b.state = BettaState.CRUISE
-                                    b.stateTimer = 3.4f + rand.nextFloat() * 3.6f
-                                    b.targetX = 0.14f + rand.nextFloat() * 0.72f
-                                    b.targetY = 0.12f + rand.nextFloat() * 0.68f
-                                    // Keep normal cruising cleanly in open mid-front water (avoids popping out of back foliage!)
-                                    b.targetZ = if (b.targetX > 0.36f && b.targetY > 0.40f) {
-                                        0.18f + rand.nextFloat() * 0.30f
+                                    b.stateTimer = 3.2f + rand.nextFloat() * 3.0f
+                                    val curNx = ((hx - tankX) / tankW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    var nextX = 0.09f + rand.nextFloat() * 0.82f
+                                    // Encourage sweeping full-tank patrols across the aquascape!
+                                    if (abs(nextX - curNx) < 0.24f) {
+                                        nextX = if (curNx < 0.5f) (0.62f + rand.nextFloat() * 0.29f) else (0.09f + rand.nextFloat() * 0.29f)
+                                    }
+                                    b.targetX = nextX
+                                    b.targetY = 0.09f + rand.nextFloat() * 0.74f
+                                    // Explore wide 3D tank volume cleanly!
+                                    b.targetZ = if (b.targetX > 0.36f && b.targetY > 0.42f) {
+                                        0.16f + rand.nextFloat() * 0.34f
                                     } else {
-                                        0.16f + rand.nextFloat() * 0.54f
+                                        0.14f + rand.nextFloat() * 0.62f
                                     }
                                 }
                             }
@@ -1758,52 +1764,52 @@ class AquariumBiotopeEngine {
             }
 
             val baseSpd = tankW * when {
-                b.state == BettaState.ESCAPE -> 0.36f
-                b.state == BettaState.CHASE -> 0.255f
-                foodPellet != null -> 0.175f
-                b.state == BettaState.BREATH -> 0.105f
-                b.state == BettaState.HOVER -> 0.014f
-                b.state == BettaState.HIDE || b.state == BettaState.REST -> if (dist3D > tankW * 0.045f) 0.072f else 0.011f
-                b.state == BettaState.INSPECT -> 0.062f
-                else -> 0.086f
+                b.state == BettaState.ESCAPE -> 0.40f
+                b.state == BettaState.CHASE -> 0.285f
+                foodPellet != null -> 0.205f
+                b.state == BettaState.BREATH -> 0.135f
+                b.state == BettaState.HOVER -> 0.018f
+                b.state == BettaState.HIDE || b.state == BettaState.REST -> if (dist3D > tankW * 0.045f) 0.096f else 0.014f
+                b.state == BettaState.INSPECT -> 0.088f
+                else -> 0.118f
             } * varietySpdMult * nightCalm
 
-            // True 3D Curved-Arc Steering (C² continuous yaw/yawRate/pitch/curSpeed — NEVER stops dead & backs over spine!)
+            // True 3D Curved-Arc Steering (C² continuous yaw/yawRate/pitch/curSpeed — full-tank freedom, ZERO stutter!)
             val isHovering = (b.state == BettaState.HOVER ||
                 ((b.state == BettaState.HIDE || b.state == BettaState.REST) && dist3D < tankW * 0.045f)) &&
                 foodPellet == null
 
-            // Smooth anticipatory wall-banking forces so Bettas arc gracefully away BEFORE hitting glass!
+            // Gentle outer-edge glass banking so Bettas explore glass-to-glass across the entire tank!
             var wallX = 0f; var wallY = 0f; var wallZPx = 0f
-            val bankX = tankW * 0.135f
-            if (hx < tankX + bankX) wallX += ((tankX + bankX - hx) / bankX) * tankW * 0.34f
-            if (hx > tankX + tankW - bankX) wallX -= ((hx - (tankX + tankW - bankX)) / bankX) * tankW * 0.34f
-            val topLim = waterY + tankH * (if (b.state == BettaState.BREATH) 0.022f else 0.072f)
-            val botLim = sandY - tankH * 0.115f
-            if (hy < topLim) wallY += ((topLim - hy) / (tankH * 0.08f).coerceAtLeast(1f)) * tankW * 0.22f
-            if (hy > botLim) wallY -= ((hy - botLim) / (tankH * 0.08f).coerceAtLeast(1f)) * tankW * 0.22f
-            if (hz < 0.20f) wallZPx += ((0.20f - hz) / 0.12f) * zScalePx * 0.34f
-            if (hz > 0.78f) wallZPx -= ((hz - 0.78f) / 0.12f) * zScalePx * 0.34f
+            val bankX = tankW * 0.085f
+            if (hx < tankX + bankX) wallX += ((tankX + bankX - hx) / bankX) * tankW * 0.18f
+            if (hx > tankX + tankW - bankX) wallX -= ((hx - (tankX + tankW - bankX)) / bankX) * tankW * 0.18f
+            val topLim = waterY + tankH * (if (b.state == BettaState.BREATH) 0.020f else 0.045f)
+            val botLim = sandY - tankH * 0.075f
+            if (hy < topLim) wallY += ((topLim - hy) / (tankH * 0.06f).coerceAtLeast(1f)) * tankW * 0.16f
+            if (hy > botLim) wallY -= ((hy - botLim) / (tankH * 0.06f).coerceAtLeast(1f)) * tankW * 0.16f
+            if (hz < 0.13f) wallZPx += ((0.13f - hz) / 0.09f) * zScalePx * 0.20f
+            if (hz > 0.85f) wallZPx -= ((hz - 0.85f) / 0.09f) * zScalePx * 0.20f
 
             val maxYawRate = when (b.state) {
-                BettaState.ESCAPE -> 3.6f
-                BettaState.CHASE -> 2.75f
-                else -> (1.45f * varietySpdMult).coerceIn(1.15f, 1.95f)
+                BettaState.ESCAPE -> 4.2f
+                BettaState.CHASE -> 3.2f
+                else -> (2.15f * varietySpdMult).coerceIn(1.75f, 2.75f)
             }
 
             if (isHovering && abs(repX) < 1f && abs(repZ) < 1f && abs(wallX) < 1f && abs(wallZPx) < 1f) {
-                // Serene poised hover: tiny gentle drift with zero facing flip/jitter!
-                val idleYawRate = sin(simTime * 0.42f + idx * 2.1f) * 0.18f
-                b.yawRate += (idleYawRate - b.yawRate) * (1f - exp(-3.5f * dt))
+                // Serene poised hover: gentle drift with zero facing flip/jitter!
+                val idleYawRate = sin(simTime * 0.50f + idx * 2.1f) * 0.24f
+                b.yawRate += (idleYawRate - b.yawRate) * (1f - exp(-3.8f * dt))
                 b.yaw = wrapAngleRad(b.yaw + b.yawRate * dt)
-                val idlePitch = sin(simTime * 0.85f + idx * 1.7f) * 0.10f
-                b.pitch += (idlePitch - b.pitch) * (1f - exp(-3.2f * dt))
-                val idleSpd = tankW * 0.008f * nightCalm
-                b.curSpeed += (idleSpd - b.curSpeed) * (1f - exp(-2.8f * dt))
+                val idlePitch = sin(simTime * 0.92f + idx * 1.7f) * 0.12f
+                b.pitch += (idlePitch - b.pitch) * (1f - exp(-3.4f * dt))
+                val idleSpd = tankW * 0.011f * nightCalm
+                b.curSpeed += (idleSpd - b.curSpeed) * (1f - exp(-3.0f * dt))
             } else {
-                val goalX = (if (isHovering) 0f else dx) + repX * 2.4f + wallX
-                val goalY = (if (isHovering) 0f else dy) + repY * 2.0f + wallY
-                val goalZPx = (if (isHovering) 0f else dzPx) + repZ * 2.4f + wallZPx
+                val goalX = (if (isHovering) 0f else dx) + repX * 2.1f + wallX
+                val goalY = (if (isHovering) 0f else dy) + repY * 1.8f + wallY
+                val goalZPx = (if (isHovering) 0f else dzPx) + repZ * 2.1f + wallZPx
                 val horizGoal = hypot(goalX, goalZPx)
 
                 var dYaw = 0f
@@ -1822,20 +1828,20 @@ class AquariumBiotopeEngine {
                         dYaw = turnSign * abs(dYaw)
                     }
                 }
-                val desiredYawRate = (dYaw * 2.05f).coerceIn(-maxYawRate, maxYawRate)
-                b.yawRate += (desiredYawRate - b.yawRate) * (1f - exp(-5.0f * dt))
+                val desiredYawRate = (dYaw * 2.55f).coerceIn(-maxYawRate, maxYawRate)
+                b.yawRate += (desiredYawRate - b.yawRate) * (1f - exp(-6.2f * dt))
                 b.yaw = wrapAngleRad(b.yaw + b.yawRate * dt)
 
-                val maxPitch = if (b.state == BettaState.BREATH) 0.56f else 0.42f
-                val desiredPitch = atan2(goalY, horizGoal.coerceAtLeast(tankW * 0.055f)).coerceIn(-maxPitch, maxPitch)
-                b.pitch += (desiredPitch - b.pitch) * (1f - exp(-3.6f * dt))
+                val maxPitch = if (b.state == BettaState.BREATH) 0.66f else 0.56f
+                val desiredPitch = atan2(goalY, horizGoal.coerceAtLeast(tankW * 0.045f)).coerceIn(-maxPitch, maxPitch)
+                b.pitch += (desiredPitch - b.pitch) * (1f - exp(-4.4f * dt))
 
-                val ramp = (dist3D / (tankW * 0.085f)).coerceIn(0.28f, 1f)
-                // Maintain forward arc momentum during turns so the head sweeps a wide smooth C-curve!
-                val turnProgress = (abs(dYaw) / 1.35f).coerceIn(0f, 1f)
-                val minTurnSpd = tankW * 0.056f * varietySpdMult * nightCalm
+                val ramp = (dist3D / (tankW * 0.075f)).coerceIn(0.32f, 1f)
+                // Maintain smooth forward arc momentum during turns so the head sweeps a graceful C-curve!
+                val turnProgress = (abs(dYaw) / 1.25f).coerceIn(0f, 1f)
+                val minTurnSpd = tankW * 0.074f * varietySpdMult * nightCalm
                 val targetSpd = max(baseSpd * ramp, minTurnSpd * turnProgress)
-                b.curSpeed += (targetSpd - b.curSpeed) * (1f - exp(-3.2f * dt))
+                b.curSpeed += (targetSpd - b.curSpeed) * (1f - exp(-3.8f * dt))
             }
 
             val cosP = cos(b.pitch)
@@ -1848,18 +1854,18 @@ class AquariumBiotopeEngine {
             b.speed = b.curSpeed
             b.smoothFacing = cos(b.yaw)
 
-            // Organic burst-and-coast tail propulsion pulse (subtle natural glide surge!)
-            val thrustPulse = 1f + sin(b.swimPhase) * (if (b.state == BettaState.CRUISE) 0.10f else 0.04f)
-            b.nx[0] = (hx + b.vx * thrustPulse * dt).coerceIn(tankX + tankW * 0.05f, tankX + tankW * 0.95f)
-            b.ny[0] = (hy + b.vy * thrustPulse * dt).coerceIn(waterY + tankH * 0.022f, sandY - tankH * 0.052f)
-            b.nz[0] = (hz + b.vz * thrustPulse * dt).coerceIn(0.14f, 0.84f)
+            // Organic burst-and-coast tail propulsion pulse (lively natural glide surge!)
+            val thrustPulse = 1f + sin(b.swimPhase) * (if (b.state == BettaState.CRUISE) 0.14f else 0.05f)
+            b.nx[0] = (hx + b.vx * thrustPulse * dt).coerceIn(tankX + tankW * 0.045f, tankX + tankW * 0.955f)
+            b.ny[0] = (hy + b.vy * thrustPulse * dt).coerceIn(waterY + tankH * 0.020f, sandY - tankH * 0.048f)
+            b.nz[0] = (hz + b.vz * thrustPulse * dt).coerceIn(0.11f, 0.88f)
 
             val spdNorm = b.speed / tankW.coerceAtLeast(1f)
             // Smooth capped oscillation speeds prevent aliasing/stuttering on fast turns or 30fps!
-            b.swimPhase = (b.swimPhase + dt * (2.2f + (spdNorm * 14f).coerceAtMost(5.8f))) % 628.3185f
-            b.pecPhase = (b.pecPhase + dt * (if (b.variety == BettaVariety.DUMBO_VEIL) (2.4f + (spdNorm * 6.0f).coerceAtMost(2.4f)) else (3.2f + (spdNorm * 8.5f).coerceAtMost(3.2f)))) % 628.3185f
+            b.swimPhase = (b.swimPhase + dt * (2.5f + (spdNorm * 16f).coerceAtMost(6.6f))) % 628.3185f
+            b.pecPhase = (b.pecPhase + dt * (if (b.variety == BettaVariety.DUMBO_VEIL) (2.6f + (spdNorm * 6.5f).coerceAtMost(2.8f)) else (3.5f + (spdNorm * 9.0f).coerceAtMost(3.6f)))) % 628.3185f
 
-            // Angle-constrained elastic 3D vertebrate spine (graceful C-curves, ZERO hairpin kinks or collapse!)
+            // Angle-constrained elastic 3D vertebrate spine (graceful fluid S-curves, ZERO hairpin kinks or collapse!)
             var prevRx = -headFx
             var prevRy = -headFy
             var prevRz = -headFz
@@ -1874,9 +1880,9 @@ class AquariumBiotopeEngine {
                     cx = sdx / d; cy = sdy / d; cz = sdzPx / d
                 }
 
-                // Clamp per-vertebra bend angle to realistic fish backbone flexibility (14° torso / 20° tail)
-                val cosMax = if (i <= 5) 0.970f else 0.940f
-                val sinMax = if (i <= 5) 0.243f else 0.341f
+                // Clamp per-vertebra bend angle to graceful fish backbone flexibility (17° torso / 24° tail)
+                val cosMax = if (i <= 5) 0.956f else 0.914f
+                val sinMax = if (i <= 5) 0.293f else 0.406f
                 val dot = cx * prevRx + cy * prevRy + cz * prevRz
                 if (dot < cosMax) {
                     val perpX = cx - prevRx * dot
@@ -1892,15 +1898,15 @@ class AquariumBiotopeEngine {
                     }
                 }
 
-                // Gentle elastic uncurling + subtle horizontal tail swish in 3D X-Z plane
-                val stiff = 1f - exp((if (i <= 5) -2.4f else -1.1f) * dt)
+                // Gentle elastic uncurling + lively horizontal tail swish in 3D X-Z plane
+                val stiff = 1f - exp((if (i <= 5) -1.9f else -0.85f) * dt)
                 cx += (prevRx - cx) * stiff
                 cy += (prevRy - cy) * stiff
                 cz += (prevRz - cz) * stiff
 
                 val frac = i.toFloat() / (SPINE_N - 1).toFloat()
                 val hLen = hypot(cx, cz).coerceAtLeast(0.001f)
-                val swishAmp = sin(b.swimPhase - i * 0.54f) * (0.04f + frac * frac * 0.14f) * dt * 4.0f
+                val swishAmp = sin(b.swimPhase - i * 0.54f) * (0.055f + frac * frac * 0.18f) * dt * 4.4f
                 cx += (-cz / hLen) * swishAmp
                 cz += (cx / hLen) * swishAmp
 
