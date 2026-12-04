@@ -1,6 +1,7 @@
 package com.example.koipond
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLUtils
@@ -10,9 +11,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -43,6 +42,18 @@ internal class AquariumGlesRenderer {
     private var texAtlas = 0
     private var texCatOverlay = 0
 
+    // 4 tiny reusable 256x256 live-vector hero textures (3 Bettas + 1 Kuhli Loach)
+    // Restores 100% authentic billowing veil fins, Dumbo ears & silky Kuhli curve at native sharpness!
+    private val texBetta = IntArray(3)
+    private var texKuhli = 0
+    private val liveTileSize = 256
+    private val bettaBmps = arrayOfNulls<Bitmap>(3)
+    private val bettaCanvases = arrayOfNulls<Canvas>(3)
+    private val bettaBounds = Array(3) { FloatArray(4) }
+    private var kuhliBmp: Bitmap? = null
+    private var kuhliCanvas: Canvas? = null
+    private val kuhliBounds = FloatArray(4)
+
     private var cachedStaticKey = 0
     private var cachedAtlasKey = 0
     private var catScratchBitmap: Bitmap? = null
@@ -58,14 +69,6 @@ internal class AquariumGlesRenderer {
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
     private var vertCount = 0
-
-    // Reusable smooth spline scratch buffers (zero allocations)
-    private val ribX = FloatArray(20)
-    private val ribY = FloatArray(20)
-    private val ribUpX = FloatArray(20)
-    private val ribUpY = FloatArray(20)
-    private val ribScale = FloatArray(20)
-    private val ribU = FloatArray(20)
 
     fun ensureGlInitialized(): Boolean {
         if (program != 0) return true
@@ -102,7 +105,10 @@ internal class AquariumGlesRenderer {
     fun releaseGlResources() {
         val hasCtx = EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT
         if (hasCtx) {
-            val ids = intArrayOf(texBackdrop, texMidHardscape, texForeBotanicals, texAtlas, texCatOverlay)
+            val ids = intArrayOf(
+                texBackdrop, texMidHardscape, texForeBotanicals, texAtlas, texCatOverlay,
+                texBetta[0], texBetta[1], texBetta[2], texKuhli
+            )
             for (i in ids.indices) {
                 if (ids[i] != 0) {
                     GLES20.glDeleteTextures(1, ids, i)
@@ -117,9 +123,19 @@ internal class AquariumGlesRenderer {
         texForeBotanicals = 0
         texAtlas = 0
         texCatOverlay = 0
+        texBetta[0] = 0; texBetta[1] = 0; texBetta[2] = 0
+        texKuhli = 0
         program = 0
         cachedStaticKey = 0
         cachedAtlasKey = 0
+        for (i in 0 until 3) {
+            bettaCanvases[i] = null
+            bettaBmps[i]?.let { if (!it.isRecycled) it.recycle() }
+            bettaBmps[i] = null
+        }
+        kuhliCanvas = null
+        kuhliBmp?.let { if (!it.isRecycled) it.recycle() }
+        kuhliBmp = null
         catScratchBitmap?.let { if (!it.isRecycled) it.recycle() }
         catScratchBitmap = null
         lastCatUploadTime = -1f
@@ -234,6 +250,32 @@ internal class AquariumGlesRenderer {
         GLES20.glScissor(scX, (h - scBot).coerceAtLeast(0), scW, (scBot - scTop).coerceAtLeast(1))
 
         val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
+        // Update 4 tiny 256x256 live-vector hero tiles in-place via glTexSubImage2D (zero texture reallocs!)
+        for (bi in 0 until activeBettaCount) {
+            var bmp = bettaBmps[bi]
+            var cv = bettaCanvases[bi]
+            if (bmp == null || bmp.isRecycled || cv == null) {
+                bmp = Bitmap.createBitmap(liveTileSize, liveTileSize, Bitmap.Config.ARGB_8888)
+                cv = Canvas(bmp)
+                bettaBmps[bi] = bmp
+                bettaCanvases[bi] = cv
+            }
+            aq.renderLiveBettaTile(bi, bmp, cv, bettaBounds[bi], isBatterySaver)
+            texBetta[bi] = updateSubTexture(texBetta[bi], bmp)
+        }
+        run {
+            var kBmp = kuhliBmp
+            var kCv = kuhliCanvas
+            if (kBmp == null || kBmp.isRecycled || kCv == null) {
+                kBmp = Bitmap.createBitmap(liveTileSize, liveTileSize, Bitmap.Config.ARGB_8888)
+                kCv = Canvas(kBmp)
+                kuhliBmp = kBmp
+                kuhliCanvas = kCv
+            }
+            aq.renderLiveKuhliTile(kBmp, kCv, kuhliBounds)
+            texKuhli = updateSubTexture(texKuhli, kBmp)
+        }
+
         // 2A. Floating water motes, underside meniscus reflections, dancing sand caustics & fish shadows
         emitWaterMotes(aq, isBatterySaver)
         emitMeniscusReflections(aq, activeBettaCount)
@@ -328,10 +370,19 @@ internal class AquariumGlesRenderer {
                         U0_VAL, V0_VAL, U1_VAL, V1_VAL, aq.depthFog(0.11f)
                     )
                 }
-                0 -> emitBettaRibbon(aq, idx)
+                0 -> {
+                    flushBatch(texAtlas)
+                    val b = bettaBounds[idx]
+                    pushQuad(b[0], b[1], b[2], b[3], 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f)
+                    flushBatch(texBetta[idx])
+                }
                 9 -> emitRasbora(aq, idx, refScale)
                 10 -> emitGlassCat(aq, idx, refScale)
-                11 -> emitKuhliRibbon(aq)
+                11 -> {
+                    flushBatch(texAtlas)
+                    pushQuad(kuhliBounds[0], kuhliBounds[1], kuhliBounds[2], kuhliBounds[3], 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f)
+                    flushBatch(texKuhli)
+                }
                 1 -> emitOto(aq, idx, refScale)
                 2 -> emitPleco(aq, refScale)
                 3 -> emitCory(aq, idx, refScale)
@@ -382,188 +433,6 @@ internal class AquariumGlesRenderer {
             catScratchBitmap?.let { if (!it.isRecycled) it.recycle() }
             catScratchBitmap = null
             lastCatUploadTime = -1f
-        }
-    }
-
-    // =========================================================================
-    // FOLD-PROOF CURVED SILK BETTA MESH & SMOOTHED SERPENTINE KUHLI RIBBON
-    // =========================================================================
-
-    private fun emitBettaRibbon(aq: AquariumBiotopeEngine, idx: Int) {
-        val nx = aq.gpuBettaSpineX(idx)
-        val ny = aq.gpuBettaSpineY(idx)
-        val nz = aq.gpuBettaSpineZ(idx)
-        val smoothFacing = aq.gpuBettaSmoothFacing(idx).coerceIn(-1f, 1f)
-        val swimPhase = aq.gpuBettaSwimPhase(idx)
-        val speed = aq.gpuBettaSpeed(idx)
-        val flare = aq.gpuBettaFlare(idx)
-        val tankW = aq.gpuTankW
-        val unitLen = (tankW * 0.074f).coerceIn(24f, 76f)
-        val persp = aq.perspScale(nz[2])
-        val scale = (unitLen / 76f) * persp * (1f + flare * 0.06f)
-        val spdNorm = (speed / tankW.coerceAtLeast(1f)).coerceIn(0f, 0.35f)
-        val fog = aq.depthFog(nz[2])
-        val inShaft = aq.isInLightShaft(nx[2])
-        val brightness = if (inShaft) (if (aq.gpuIsNight) 1.07f else 1.13f) else 1.0f
-
-        // Anchor smoothly at torso center (nx[3], ny[3])
-        val cx = nx[3]
-        val cy = ny[3]
-        val facingSign = if (smoothFacing >= 0f) 1f else -1f
-        // Smooth 3D yaw foreshortening as Betta glides through a turn (never snaps or folds!)
-        val yawForeshorten = (0.42f + 0.58f * abs(smoothFacing)).coerceIn(0.42f, 1.0f)
-
-        // Smooth pitch angle derived from head-to-mid torso vector, gently clamped to +/- 28 deg
-        val hdx = (nx[0] - nx[5]) * facingSign
-        val hdy = ny[0] - ny[5]
-        val rawPitchRad = atan2(hdy, abs(hdx).coerceAtLeast(14f))
-        val pitchRad = rawPitchRad.coerceIn(-0.48f, 0.48f) * facingSign
-        val cR = cos(pitchRad)
-        val sR = sin(pitchRad)
-
-        // Organic C-curve turn bend from live head-vs-tail vertical deflection (strictly bounded -> zero folds!)
-        val tailDy = ((ny[11] - ny[3]) - (ny[0] - ny[3]) * -1.4f).coerceIn(-unitLen * 0.65f, unitLen * 0.65f)
-        val turnBend = tailDy * 0.32f
-
-        // Baked Betta slot `idx` spans [ox..ox+512, 0..256]; fish occupies [ox+136 .. ox+396] (width = 260px, head at ox+340)
-        val ox = idx * 512f
-        val uTail = (ox + 132f) / ATLAS_W
-        val uHead = (ox + 402f) / ATLAS_W
-        val vTop = 4f / ATLAS_H
-        val vBot = 252f / ATLAS_H
-
-        // 10 smooth columns from head tip (s=0) to flowing caudal veil tip (s=1)
-        val cols = 10
-        val totalLen = 270f * scale * yawForeshorten
-        val halfH = 124f * scale
-        val headOffset = 78f * scale * yawForeshorten // places nx[3] right on the Betta's torso center
-
-        ensureCapacity((cols - 1) * 6)
-        for (i in 0 until cols) {
-            val s = i.toFloat() / (cols - 1).toFloat() // 0 = nose, 1 = caudal veil tip
-            val lx = (headOffset - s * totalLen) * facingSign
-            // Traveling wet-silk S-wave increases smoothly from 0 at head to lush billow at caudal veil!
-            val flexEnv = s * s
-            val waveAmp = unitLen * (0.095f + spdNorm * 0.24f) * persp * flexEnv
-            val lyCenter = sin(swimPhase - s * 3.1f) * waveAmp + turnBend * flexEnv
-
-            val lyTop = lyCenter - halfH
-            val lyBot = lyCenter + halfH
-
-            val xT = cx + lx * cR - lyTop * sR
-            val yT = cy + lx * sR + lyTop * cR
-            val xB = cx + lx * cR - lyBot * sR
-            val yB = cy + lx * sR + lyBot * cR
-
-            ribX[i] = xT; ribY[i] = yT
-            ribUpX[i] = xB; ribUpY[i] = yB
-            ribU[i] = uHead + (uTail - uHead) * s
-        }
-
-        for (i in 0 until cols - 1) {
-            val u0 = ribU[i]; val u1 = ribU[i + 1]
-            pushVert(ribX[i], ribY[i], u0, vTop, brightness, brightness, brightness, 1f, fog)
-            pushVert(ribUpX[i], ribUpY[i], u0, vBot, brightness, brightness, brightness, 1f, fog)
-            pushVert(ribX[i + 1], ribY[i + 1], u1, vTop, brightness, brightness, brightness, 1f, fog)
-            pushVert(ribX[i + 1], ribY[i + 1], u1, vTop, brightness, brightness, brightness, 1f, fog)
-            pushVert(ribUpX[i], ribUpY[i], u0, vBot, brightness, brightness, brightness, 1f, fog)
-            pushVert(ribUpX[i + 1], ribUpY[i + 1], u1, vBot, brightness, brightness, brightness, 1f, fog)
-        }
-    }
-
-    private fun emitKuhliRibbon(aq: AquariumBiotopeEngine) {
-        val kx = aq.gpuKuhliX
-        val ky = aq.gpuKuhliY
-        val sc = aq.perspScale(aq.gpuKuhliZ)
-        val fog = aq.depthFog(aq.gpuKuhliZ)
-        val refScale = aq.gpuTankW / 1100f
-        // Tight eel half-height matching baked Kuhli strip (+/-18px in atlas -> zero boxy overlap!)
-        val halfH = 19f * refScale * sc
-        val n = AquariumBiotopeEngine.KUHLI_N
-
-        // Chaikin midpoint subdivision: 10 joints -> 19 silky smooth curved points (zero jagged kinks!)
-        val smoothCount = n * 2 - 1 // 19
-        ribX[0] = kx[0]; ribY[0] = ky[0]
-        for (i in 1 until n - 1) {
-            val prevX = kx[i - 1]; val prevY = ky[i - 1]
-            val curX = kx[i]; val curY = ky[i]
-            val nextX = kx[i + 1]; val nextY = ky[i + 1]
-            ribX[i * 2 - 1] = prevX * 0.25f + curX * 0.75f
-            ribY[i * 2 - 1] = prevY * 0.25f + curY * 0.75f
-            ribX[i * 2] = curX * 0.75f + nextX * 0.25f
-            ribY[i * 2] = curY * 0.75f + nextY * 0.25f
-        }
-        ribX[smoothCount - 2] = kx[n - 2] * 0.5f + kx[n - 1] * 0.5f
-        ribY[smoothCount - 2] = ky[n - 2] * 0.5f + ky[n - 1] * 0.5f
-        ribX[smoothCount - 1] = kx[n - 1]; ribY[smoothCount - 1] = ky[n - 1]
-
-        // Parallel-transport normal continuity so ribbon NEVER bowtie-twists on sharp bends!
-        var prevNx = 0f
-        var prevNy = -1f
-        for (i in 0 until smoothCount) {
-            val pIdx = if (i == 0) 0 else i - 1
-            val nIdx = if (i == smoothCount - 1) smoothCount - 1 else i + 1
-            var dx = ribX[pIdx] - ribX[nIdx]
-            var dy = ribY[pIdx] - ribY[nIdx]
-            val len = hypot(dx, dy)
-            var nx: Float
-            var ny: Float
-            if (len < 0.05f) {
-                nx = prevNx; ny = prevNy
-            } else {
-                dx /= len; dy /= len
-                nx = -dy; ny = dx
-                if (i > 0 && (nx * prevNx + ny * prevNy) < 0f) {
-                    nx = -nx; ny = -ny
-                }
-            }
-            prevNx = nx; prevNy = ny
-            ribUpX[i] = nx
-            ribUpY[i] = ny
-            ribScale[i] = 1f
-            val s = i.toFloat() / (smoothCount - 1).toFloat()
-            ribU[i] = (744f - s * 214f).coerceIn(520f, 756f) / ATLAS_W
-        }
-
-        val vTop = (384f - 20f) / ATLAS_H
-        val vBot = (384f + 20f) / ATLAS_H
-        emitRibbonStrip(smoothCount, halfH, vTop, vBot, 1f, 1f, 1f, 1f, fog)
-    }
-
-    private fun emitRibbonStrip(
-        cols: Int,
-        halfHBase: Float,
-        vTop: Float,
-        vBot: Float,
-        r: Float,
-        g: Float,
-        b: Float,
-        a: Float,
-        fog: Float
-    ) {
-        ensureCapacity((cols - 1) * 6)
-        for (i in 0 until cols - 1) {
-            val hh0 = halfHBase * ribScale[i]
-            val hh1 = halfHBase * ribScale[i + 1]
-            val x0t = ribX[i] + ribUpX[i] * hh0
-            val y0t = ribY[i] + ribUpY[i] * hh0
-            val x0b = ribX[i] - ribUpX[i] * hh0
-            val y0b = ribY[i] - ribUpY[i] * hh0
-
-            val x1t = ribX[i + 1] + ribUpX[i + 1] * hh1
-            val y1t = ribY[i + 1] + ribUpY[i + 1] * hh1
-            val x1b = ribX[i + 1] - ribUpX[i + 1] * hh1
-            val y1b = ribY[i + 1] - ribUpY[i + 1] * hh1
-
-            val u0 = ribU[i]
-            val u1 = ribU[i + 1]
-
-            pushVert(x0t, y0t, u0, vTop, r, g, b, a, fog)
-            pushVert(x0b, y0b, u0, vBot, r, g, b, a, fog)
-            pushVert(x1t, y1t, u1, vTop, r, g, b, a, fog)
-            pushVert(x1t, y1t, u1, vTop, r, g, b, a, fog)
-            pushVert(x0b, y0b, u0, vBot, r, g, b, a, fog)
-            pushVert(x1b, y1b, u1, vBot, r, g, b, a, fog)
         }
     }
 
@@ -1155,6 +1024,15 @@ internal class AquariumGlesRenderer {
         GLES20.glDisableVertexAttribArray(aColorLoc)
         GLES20.glDisableVertexAttribArray(aFogLoc)
         vertCount = 0
+    }
+
+    private fun updateSubTexture(existingTex: Int, bmp: Bitmap): Int {
+        if (existingTex == 0) {
+            return uploadBitmapToTexture(0, bmp, recycleAfter = false)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, existingTex)
+        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
+        return existingTex
     }
 
     private fun uploadBitmapToTexture(existingTex: Int, bmp: Bitmap, recycleAfter: Boolean): Int {

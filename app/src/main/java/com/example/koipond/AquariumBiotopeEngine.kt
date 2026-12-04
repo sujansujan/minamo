@@ -5960,6 +5960,75 @@ class AquariumBiotopeEngine {
         return bmp
     }
 
+    internal fun renderLiveBettaTile(
+        idx: Int,
+        targetBmp: Bitmap,
+        targetCanvas: Canvas,
+        outBounds: FloatArray,
+        isBatterySaver: Boolean
+    ) {
+        val b = bettas[idx]
+        var minX = b.nx[0]; var maxX = b.nx[0]
+        var minY = b.ny[0]; var maxY = b.ny[0]
+        for (i in 1 until SPINE_N) {
+            val x = b.nx[i]; val y = b.ny[i]
+            if (x < minX) minX = x else if (x > maxX) maxX = x
+            if (y < minY) minY = y else if (y > maxY) maxY = y
+        }
+        // Bias center slightly toward tail so sweeping Halfmoon/Crowntail/Dumbo veils stay 100% inside tile!
+        val cx = (minX + maxX) * 0.5f + (b.nx[SPINE_N - 1] - b.nx[0]) * 0.24f
+        val cy = (minY + maxY) * 0.5f + (b.ny[SPINE_N - 1] - b.ny[0]) * 0.14f
+        val unitLen = (tankW * 0.074f).coerceIn(24f, 76f)
+        val sc = perspScale(b.nz[2])
+        val worldSpan = (unitLen * 3.85f * sc).coerceIn(130f, 340f)
+        val half = worldSpan * 0.5f
+
+        targetBmp.eraseColor(0)
+        val bmpScale = targetBmp.width.toFloat() / worldSpan
+        targetCanvas.save()
+        targetCanvas.scale(bmpScale, bmpScale)
+        targetCanvas.translate(half - cx, half - cy)
+        drawArticulatedBetta(targetCanvas, b, isBatterySaver)
+        targetCanvas.restore()
+
+        outBounds[0] = cx - half
+        outBounds[1] = cy - half
+        outBounds[2] = cx + half
+        outBounds[3] = cy + half
+    }
+
+    internal fun renderLiveKuhliTile(
+        targetBmp: Bitmap,
+        targetCanvas: Canvas,
+        outBounds: FloatArray
+    ) {
+        var minX = kuhli.kx[0]; var maxX = kuhli.kx[0]
+        var minY = kuhli.ky[0]; var maxY = kuhli.ky[0]
+        for (i in 1 until KUHLI_N) {
+            val x = kuhli.kx[i]; val y = kuhli.ky[i]
+            if (x < minX) minX = x else if (x > maxX) maxX = x
+            if (y < minY) minY = y else if (y > maxY) maxY = y
+        }
+        val cx = (minX + maxX) * 0.5f
+        val cy = (minY + maxY) * 0.5f
+        val span = maxOf(maxX - minX, maxY - minY) + (tankW * 0.06f).coerceIn(28f, 64f)
+        val worldSpan = span.coerceIn(100f, 300f)
+        val half = worldSpan * 0.5f
+
+        targetBmp.eraseColor(0)
+        val bmpScale = targetBmp.width.toFloat() / worldSpan
+        targetCanvas.save()
+        targetCanvas.scale(bmpScale, bmpScale)
+        targetCanvas.translate(half - cx, half - cy)
+        drawKuhliLoach(targetCanvas)
+        targetCanvas.restore()
+
+        outBounds[0] = cx - half
+        outBounds[1] = cy - half
+        outBounds[2] = cx + half
+        outBounds[3] = cy + half
+    }
+
     internal fun renderGpuCatOverlay(target: Bitmap, fullW: Float, fullH: Float) {
         target.eraseColor(0)
         if (catState == CatState.HIDDEN) return
@@ -6041,23 +6110,25 @@ class AquariumBiotopeEngine {
     internal fun gpuOtoTransitAngleRad(idx: Int): Float = atan2(otos[idx].endY - otos[idx].startY, otos[idx].endX - otos[idx].startX)
     internal fun gpuOtoTransitFacingRight(idx: Int): Boolean = otos[idx].endX >= otos[idx].startX
     internal fun gpuPlecoX(): Float = if (pleco.plane == SurfacePlane.WOOD) {
-        val ang = evalWoodMainAng(pleco.woodT)
-        val off = (tankW * 0.015f).coerceIn(8f, 20f)
-        evalWoodMainX(pleco.woodT) + sin(ang) * off
+        // evalWoodMainAng points UP-LEFT (~-140 deg); +PI points DOWN-RIGHT (~+40 deg) so (sin, -cos) is strictly UPWARD onto top bark!
+        val rightAng = evalWoodMainAng(pleco.woodT) + PI.toFloat()
+        val off = (tankW * 0.015f).coerceIn(7f, 18f)
+        evalWoodMainX(pleco.woodT) + sin(rightAng) * off
     } else tankX + pleco.normX * tankW
     internal fun gpuPlecoY(): Float = if (pleco.plane == SurfacePlane.WOOD) {
-        val ang = evalWoodMainAng(pleco.woodT)
-        val off = (tankW * 0.015f).coerceIn(8f, 20f)
-        evalWoodMainY(pleco.woodT) - cos(ang) * off
+        val rightAng = evalWoodMainAng(pleco.woodT) + PI.toFloat()
+        val off = (tankW * 0.015f).coerceIn(7f, 18f)
+        evalWoodMainY(pleco.woodT) - cos(rightAng) * off
     } else waterY + pleco.normY * (sandY - waterY).coerceAtLeast(60f)
     internal fun gpuPlecoZ(): Float = pleco.zDepth
     internal fun gpuPlecoAngleRad(): Float = when (pleco.plane) {
-        SurfacePlane.WOOD -> evalWoodMainAng(pleco.woodT)
+        SurfacePlane.WOOD -> evalWoodMainAng(pleco.woodT) + PI.toFloat()
         SurfacePlane.TRANSIT -> atan2(pleco.endY - pleco.startY, pleco.endX - pleco.startX)
         else -> pleco.angleRad
     }
     internal fun gpuPlecoDir(): Float = when (pleco.plane) {
-        SurfacePlane.WOOD -> pleco.woodDir
+        // Increasing woodT climbs UP-LEFT -> flipX = true (dir = -1); decreasing woodT creeps DOWN-RIGHT -> flipX = false (dir = +1)
+        SurfacePlane.WOOD -> -pleco.woodDir
         SurfacePlane.TRANSIT -> if (pleco.endX >= pleco.startX) 1f else -1f
         else -> 1f
     }
