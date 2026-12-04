@@ -24,6 +24,7 @@ import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -100,7 +101,12 @@ open class MinamoWallpaperService : WallpaperService() {
         private var renderHandler: Handler? = null
         private var renderChoreographer: Choreographer? = null
 
-        // Hybrid GPU-blit renderer (only uploads 1 bitmap quad -> zero Skia GPU path atlas bloat!)
+        // Native OpenGL ES 2.0 GPU Engine (Betta Aquarium at full native resolution, zero HWUI bloat!)
+        private val glesHost = MinamoGlesHost()
+        private val aquariumGlesRenderer = AquariumGlesRenderer()
+        private var lastHintedFps = -1
+
+        // Hybrid GPU-blit renderer (used for Ocean scene until GLES Ocean migration + fallback)
         private var hwRenderer: HardwareRenderer? = null
         private var hwRootNode: RenderNode? = null
         private var hwSurfaceAttached = false
@@ -151,6 +157,7 @@ open class MinamoWallpaperService : WallpaperService() {
         private val trimHiddenCachesRunnable = Runnable {
             if (!shouldRenderNow() && !isDestroyed) {
                 synchronized(surfaceLock) {
+                    destroyGlesLocked()
                     destroyHardwareRendererLocked()
                     releaseFrameBufferLocked()
                 }
@@ -308,6 +315,38 @@ open class MinamoWallpaperService : WallpaperService() {
             }
         }
 
+        private fun detachGlesSurfaceLocked() {
+            glesHost.detachSurfaceOnly()
+        }
+
+        private fun destroyGlesLocked() {
+            glesHost.destroy {
+                aquariumGlesRenderer.releaseGlResources()
+            }
+            aquariumGlesRenderer.releaseGlResources()
+        }
+
+        private fun applySurfaceFrameRateHintLocked(holder: SurfaceHolder, targetFps: Int) {
+            if (targetFps == lastHintedFps) return
+            val surf = holder.surface ?: return
+            if (!surf.isValid) return
+            lastHintedFps = targetFps
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surf.setFrameRate(
+                        targetFps.toFloat(),
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    surf.setFrameRate(
+                        targetFps.toFloat(),
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                    )
+                }
+            } catch (_: Throwable) {}
+        }
+
         private fun destroyHardwareRendererLocked() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val r = hwRenderer
@@ -330,6 +369,7 @@ open class MinamoWallpaperService : WallpaperService() {
             renderHandler?.post {
                 if (!isDestroyed && !shouldRenderNow()) {
                     synchronized(surfaceLock) {
+                        destroyGlesLocked()
                         destroyHardwareRendererLocked()
                         releaseFrameBufferLocked()
                     }
@@ -354,10 +394,12 @@ open class MinamoWallpaperService : WallpaperService() {
         }
 
         private fun mapTouchX(rawX: Float): Float =
-            rawX * (renderWidth.toFloat() / surfaceWidth.coerceAtLeast(1).toFloat())
+            if (currentConfig.sceneBiome == SceneBiome.AQUARIUM && glesHost.isReady) rawX
+            else rawX * (renderWidth.toFloat() / surfaceWidth.coerceAtLeast(1).toFloat())
 
         private fun mapTouchY(rawY: Float): Float =
-            rawY * (renderHeight.toFloat() / surfaceHeight.coerceAtLeast(1).toFloat())
+            if (currentConfig.sceneBiome == SceneBiome.AQUARIUM && glesHost.isReady) rawY
+            else rawY * (renderHeight.toFloat() / surfaceHeight.coerceAtLeast(1).toFloat())
 
         private fun drawOneFrame(frameTimeNanos: Long) {
             if (!isRenderArmed.get() || !shouldRenderNow()) return
@@ -398,64 +440,97 @@ open class MinamoWallpaperService : WallpaperService() {
                 val holder = surfaceHolder
                 val sw = surfaceWidth.coerceAtLeast(320)
                 val sh = surfaceHeight.coerceAtLeast(480)
-                if (effectiveEco != lastRenderEco) {
-                    computeRenderDimensions(sw, sh, effectiveEco)
-                    simulation.configureGrid(renderWidth, renderHeight, cfg.gridDensity, cfg.waterlinePercent)
+                applySurfaceFrameRateHintLocked(holder, targetFps)
+
+                var renderedViaGles = false
+                if (cfg.sceneBiome == SceneBiome.AQUARIUM) {
+                    // Disconnect HardwareRenderer before attaching EGL to the same ANativeWindow!
+                    if (hwRenderer != null || frameBitmap != null) {
+                        destroyHardwareRendererLocked()
+                        releaseFrameBufferLocked()
+                    }
+                    if (glesHost.ensureReady(holder.surface)) {
+                        val aq = simulation.stepAquariumForGpu(
+                            w = sw.toFloat(),
+                            h = sh.toFloat(),
+                            dt = dt,
+                            config = cfg,
+                            parallaxX = px,
+                            parallaxY = py,
+                            isBatterySaver = effectiveEco,
+                            isWallpaperMode = true,
+                            isSystemDark = systemDark
+                        )
+                        aquariumGlesRenderer.drawFrame(aq, sw, sh, cfg, effectiveEco, isDeviceCharging)
+                        if (glesHost.swapBuffers()) {
+                            renderedViaGles = true
+                        } else {
+                            destroyGlesLocked()
+                        }
+                    }
+                } else if (glesHost.isReady) {
+                    destroyGlesLocked()
                 }
 
-                val offCanvas = ensureFrameBufferLocked()
-                val bmp = frameBitmap
-                if (offCanvas != null && bmp != null && !bmp.isRecycled) {
-                    simulation.updateAndRender(
-                        canvas = offCanvas,
-                        dt = dt,
-                        config = cfg,
-                        parallaxX = px,
-                        parallaxY = py,
-                        isBatterySaver = effectiveEco,
-                        isWallpaperMode = true,
-                        batteryPercent = currentBatteryPct,
-                        isSystemDark = systemDark,
-                        isCharging = isDeviceCharging
-                    )
+                if (!renderedViaGles) {
+                    if (effectiveEco != lastRenderEco) {
+                        computeRenderDimensions(sw, sh, effectiveEco)
+                        simulation.configureGrid(renderWidth, renderHeight, cfg.gridDensity, cfg.waterlinePercent)
+                    }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        if (ensureHardwareRendererLocked(holder)) {
-                            val renderer = hwRenderer
-                            val node = hwRootNode
-                            if (renderer != null && node != null) {
-                                node.setPosition(0, 0, sw, sh)
-                                dstRect.set(0, 0, sw, sh)
-                                val recCanvas = node.beginRecording(sw, sh)
-                                try {
-                                    // Single textured quad blit -> ZERO GPU path tessellation, tiny flat GL mtrack!
-                                    recCanvas.drawBitmap(bmp, null, dstRect, blitPaint)
-                                } finally {
-                                    node.endRecording()
-                                }
-                                try {
-                                    renderer.createRenderRequest()
-                                        .setVsyncTime(frameTimeNanos)
-                                        .syncAndDraw()
-                                } catch (_: Throwable) {
-                                    detachHardwareSurfaceLocked()
+                    val offCanvas = ensureFrameBufferLocked()
+                    val bmp = frameBitmap
+                    if (offCanvas != null && bmp != null && !bmp.isRecycled) {
+                        simulation.updateAndRender(
+                            canvas = offCanvas,
+                            dt = dt,
+                            config = cfg,
+                            parallaxX = px,
+                            parallaxY = py,
+                            isBatterySaver = effectiveEco,
+                            isWallpaperMode = true,
+                            batteryPercent = currentBatteryPct,
+                            isSystemDark = systemDark,
+                            isCharging = isDeviceCharging
+                        )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            if (ensureHardwareRendererLocked(holder)) {
+                                val renderer = hwRenderer
+                                val node = hwRootNode
+                                if (renderer != null && node != null) {
+                                    node.setPosition(0, 0, sw, sh)
+                                    dstRect.set(0, 0, sw, sh)
+                                    val recCanvas = node.beginRecording(sw, sh)
+                                    try {
+                                        recCanvas.drawBitmap(bmp, null, dstRect, blitPaint)
+                                    } finally {
+                                        node.endRecording()
+                                    }
+                                    try {
+                                        renderer.createRenderRequest()
+                                            .setVsyncTime(frameTimeNanos)
+                                            .syncAndDraw()
+                                    } catch (_: Throwable) {
+                                        detachHardwareSurfaceLocked()
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        val canvas = try {
-                            holder.lockCanvas()
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (canvas != null) {
-                            try {
-                                dstRect.set(0, 0, canvas.width, canvas.height)
-                                canvas.drawBitmap(bmp, null, dstRect, blitPaint)
-                            } finally {
+                        } else {
+                            val canvas = try {
+                                holder.lockCanvas()
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (canvas != null) {
                                 try {
-                                    holder.unlockCanvasAndPost(canvas)
-                                } catch (_: Throwable) {}
+                                    dstRect.set(0, 0, canvas.width, canvas.height)
+                                    canvas.drawBitmap(bmp, null, dstRect, blitPaint)
+                                } finally {
+                                    try {
+                                        holder.unlockCanvasAndPost(canvas)
+                                    } catch (_: Throwable) {}
+                                }
                             }
                         }
                     }
@@ -559,6 +634,7 @@ open class MinamoWallpaperService : WallpaperService() {
                 renderHandler?.post {
                     renderChoreographer?.removeFrameCallback(frameCallback)
                     synchronized(surfaceLock) {
+                        detachGlesSurfaceLocked()
                         detachHardwareSurfaceLocked()
                     }
                 }
@@ -718,8 +794,10 @@ open class MinamoWallpaperService : WallpaperService() {
             val posted = renderHandler?.post {
                 renderChoreographer?.removeFrameCallback(frameCallback)
                 synchronized(surfaceLock) {
+                    destroyGlesLocked()
                     destroyHardwareRendererLocked()
                     releaseFrameBufferLocked()
+                    lastHintedFps = -1
                 }
                 simulation.releaseCaches()
                 flushTelemetryIfNeeded(force = true)
@@ -879,6 +957,7 @@ open class MinamoWallpaperService : WallpaperService() {
             val posted = renderHandler?.post {
                 renderChoreographer?.removeFrameCallback(frameCallback)
                 synchronized(surfaceLock) {
+                    destroyGlesLocked()
                     destroyHardwareRendererLocked()
                     releaseFrameBufferLocked()
                 }

@@ -41,7 +41,6 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var screenPond: LinearLayout
     private lateinit var rowPreviewSceneBar: LinearLayout
     private lateinit var btnPreviewOcean: TextView
-    private lateinit var btnPreviewPond: TextView
     private lateinit var btnPreviewAquarium: TextView
     private lateinit var pondBoxContainer: LinearLayout
     private lateinit var textPondBoxTitle: TextView
@@ -67,7 +66,6 @@ class SettingsActivity : AppCompatActivity() {
     // Card 1: Scene & Quick Lighting Presets
     private lateinit var textSceneDesc: TextView
     private lateinit var btnBiomeOcean: TextView
-    private lateinit var btnBiomePond: TextView
     private lateinit var btnBiomeAquarium: TextView
     private lateinit var btnPresetDaylight: TextView
     private lateinit var btnPresetDusk: TextView
@@ -219,7 +217,6 @@ class SettingsActivity : AppCompatActivity() {
         screenPond = findViewById(R.id.screenPond)
         rowPreviewSceneBar = findViewById(R.id.rowPreviewSceneBar)
         btnPreviewOcean = findViewById(R.id.btnPreviewOcean)
-        btnPreviewPond = findViewById(R.id.btnPreviewPond)
         btnPreviewAquarium = findViewById(R.id.btnPreviewAquarium)
         pondBoxContainer = findViewById(R.id.pondBoxContainer)
         textPondBoxTitle = findViewById(R.id.textPondBoxTitle)
@@ -244,7 +241,6 @@ class SettingsActivity : AppCompatActivity() {
 
         textSceneDesc = findViewById(R.id.textSceneDesc)
         btnBiomeOcean = findViewById(R.id.btnBiomeOcean)
-        btnBiomePond = findViewById(R.id.btnBiomePond)
         btnBiomeAquarium = findViewById(R.id.btnBiomeAquarium)
         btnPresetDaylight = findViewById(R.id.btnPresetDaylight)
         btnPresetDusk = findViewById(R.id.btnPresetDusk)
@@ -436,10 +432,8 @@ class SettingsActivity : AppCompatActivity() {
             repository.applyAppNightMode(next.themeMode, next.timeCycleMode)
         }
         btnPreviewOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
-        btnPreviewPond.setOnClickListener { haptic(it); switchScene(SceneBiome.ZEN_POND) }
         btnPreviewAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
         btnBiomeOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
-        btnBiomePond.setOnClickListener { haptic(it); switchScene(SceneBiome.ZEN_POND) }
         btnBiomeAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
 
         // Card 1: Lighting Presets (cleanly apply to whichever scene is active!)
@@ -451,7 +445,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         btnPresetDaylight.setOnClickListener {
             haptic(it)
-            val naturalPal = if (currentConfig.sceneBiome == SceneBiome.ZEN_POND) PaletteFamily.MOSS else PaletteFamily.LAGOON
+            val naturalPal = PaletteFamily.LAGOON
             applyLightingPreset(
                 "daylight",
                 currentConfig.copy(
@@ -726,18 +720,15 @@ class SettingsActivity : AppCompatActivity() {
         }
         textPondBoxTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN WINDOW · tap water to feed"
-            SceneBiome.ZEN_POND -> "ZEN POND · tap water to feed"
             SceneBiome.AQUARIUM -> "BETTA TANK · tap water to feed · rim for cat"
         }
         btnSummonPredator.text = if (isAquarium) "cat" else "predator"
         textSceneDesc.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "coral reef, whales, rays & open ocean horizon"
-            SceneBiome.ZEN_POND -> "koi pond, blooming lotus pads & shoreline reeds"
             SceneBiome.AQUARIUM -> "planted betta tank, rasboras, glass catfish & curious cat"
         }
         textSceneSettingsTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN OPTIONS"
-            SceneBiome.ZEN_POND -> "ZEN POND OPTIONS"
             SceneBiome.AQUARIUM -> "BETTA TANK OPTIONS"
         }
         groupAquariumOnly.visibility = if (isAquarium) View.VISIBLE else View.GONE
@@ -787,10 +778,8 @@ class SettingsActivity : AppCompatActivity() {
 
         // Card 1 & Preview Scene Bar: Scene + Highlight active lighting preset if matched
         stylePill(btnPreviewOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
-        stylePill(btnPreviewPond, currentConfig.sceneBiome == SceneBiome.ZEN_POND, "Zen Pond scene")
         stylePill(btnPreviewAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
         stylePill(btnBiomeOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
-        stylePill(btnBiomePond, currentConfig.sceneBiome == SceneBiome.ZEN_POND, "Zen Pond scene")
         stylePill(btnBiomeAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
 
         val isOledPreset = currentConfig.paletteFamily == PaletteFamily.AMOLED

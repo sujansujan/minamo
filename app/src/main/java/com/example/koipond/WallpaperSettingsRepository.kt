@@ -22,11 +22,10 @@ enum class ThemeMode(val id: Int, val label: String) {
 
 enum class SceneBiome(val id: Int, val label: String) {
     OCEAN(0, "ocean"),
-    ZEN_POND(1, "pond"),
     AQUARIUM(2, "aquarium");
 
     companion object {
-        fun fromId(id: Int): SceneBiome = entries.firstOrNull { it.id == id } ?: OCEAN
+        fun fromId(id: Int): SceneBiome = entries.firstOrNull { it.id == id } ?: AQUARIUM
     }
 }
 
@@ -312,14 +311,6 @@ class WallpaperSettingsRepository(context: Context) {
                     weatherMode = WeatherMode.AUTO,
                     waterlinePercent = 36,
                     heroFishCount = 6,
-                    waterClarity = 0.85f
-                )
-                SceneBiome.ZEN_POND -> current.copy(
-                    sceneBiome = SceneBiome.ZEN_POND,
-                    paletteFamily = if (current.paletteFamily == PaletteFamily.AMOLED) PaletteFamily.AMOLED else PaletteFamily.MOSS,
-                    weatherMode = WeatherMode.CLEAR,
-                    waterlinePercent = 38,
-                    heroFishCount = 5,
                     waterClarity = 0.85f
                 )
                 SceneBiome.AQUARIUM -> current.copy(

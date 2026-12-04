@@ -529,6 +529,10 @@ class AquariumBiotopeEngine {
         return currentSortZ + (target - currentSortZ) * (1f - exp(-4.2f * dt))
     }
 
+    private var isBakingAtlas = false
+    private var morphVersion = 1
+    private var gpuQueueCount = 0
+
     // Parallax-Invariant Cached LinearGradients + Tiny 128x128 Pre-Baked Radial Bitmaps (64KB each, zero per-tilt allocs!)
     private val aqPal = AquariumPalette()
     private var cachedRoomH = -1f; private var cachedRoomTop = 0; private var cachedRoomBot = 0
@@ -725,6 +729,7 @@ class AquariumBiotopeEngine {
         activeCleanerStar = cleanerEntries[(activeCleanerStar.ordinal + 1) % cleanerEntries.size]
         val shrimpEntries = ShrimpMorph.entries
         activeShrimpMorph = shrimpEntries[(activeShrimpMorph.ordinal + 1) % shrimpEntries.size]
+        morphVersion++
     }
 
     fun onTouch(screenX: Float, screenY: Float) {
@@ -869,10 +874,10 @@ class AquariumBiotopeEngine {
     }
 
     /** Unified 3D Depth Perspective Scale: 1.24x right on front glass -> 0.58x against back glass! */
-    private fun perspScale(z: Float): Float = (1.24f - z.coerceIn(0f, 1f) * 0.66f).coerceIn(0.56f, 1.26f)
+    internal fun perspScale(z: Float): Float = if (isBakingAtlas) 1f else (1.24f - z.coerceIn(0f, 1f) * 0.66f).coerceIn(0.56f, 1.26f)
 
     /** Unified Beer-Lambert water depth haze: 0% on front glass -> ~44% on back glass! */
-    private fun depthFog(z: Float): Float = if (aqPal.isAmoled) 0f else (z.coerceIn(0f, 1f) * 0.45f).coerceIn(0f, 0.48f)
+    internal fun depthFog(z: Float): Float = if (isBakingAtlas || aqPal.isAmoled) 0f else (z.coerceIn(0f, 1f) * 0.45f).coerceIn(0f, 0.48f)
 
     // =========================================================================
     // MAIN UPDATE & UNIFIED 3D DEPTH-SORTED RENDER PIPELINE
@@ -1239,8 +1244,8 @@ class AquariumBiotopeEngine {
     }
 
     /** Returns true when a fish is gliding inside one of the open sunlit overhead LED light shafts! */
-    private fun isInLightShaft(worldX: Float): Boolean {
-        if (aqPal.isAmoled || tankW <= 1f) return false
+    internal fun isInLightShaft(worldX: Float): Boolean {
+        if (isBakingAtlas || aqPal.isAmoled || tankW <= 1f) return false
         val u = (worldX - tankX) / tankW
         val leftEnd = floaterLiveFracs[2] + 0.024f
         val rightStart = floaterLiveFracs[3] - 0.024f
@@ -5528,8 +5533,552 @@ class AquariumBiotopeEngine {
 
     private fun sqrtSafe(v: Float): Float = if (v <= 0f) 0f else sqrt(v)
 
+    // =========================================================================
+    // OPENGL ES 2.0 GPU BRIDGE (Native Resolution Baking + Zero-Alloc State)
+    // =========================================================================
+
+    internal fun stepSimulationForGpu(
+        w: Float,
+        h: Float,
+        dt: Float,
+        config: WallpaperConfig,
+        snapshot: TimeOfDayPalette.TimeSnapshot,
+        parallaxX: Float,
+        parallaxY: Float,
+        isBatterySaver: Boolean,
+        isWallpaperMode: Boolean
+    ) {
+        val clampedDt = dt.coerceIn(0.001f, 0.05f)
+        simTime += clampedDt
+        if (simTime >= 86400f) simTime -= 86400f
+
+        updateGeometry(w.coerceAtLeast(240f), h.coerceAtLeast(320f), config.waterlinePercent, isWallpaperMode, parallaxX, parallaxY)
+        if (!initialized) {
+            initializeEntities()
+            initialized = true
+        }
+        val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
+        resolveAquariumPalette(config, snapshot)
+        updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
+
+        // Build unified depth-sorted draw queue (identical to Canvas path, zero allocations!)
+        var qCount = 0
+        fun enqueue(kind: Int, idx: Int, z: Float) {
+            if (qCount < maxEntities) {
+                drawKind[qCount] = kind
+                drawIdx[qCount] = idx
+                drawZ[qCount] = z
+                qCount++
+            }
+        }
+        enqueue(6, 0, 0.54f)
+        enqueue(7, 0, 0.25f)
+        enqueue(8, 0, 0.11f)
+        for (i in 0 until activeBettaCount) enqueue(0, i, bettas[i].sortZ)
+        for (i in rasboras.indices) enqueue(9, i, rasboras[i].sortZ)
+        for (i in glassCats.indices) enqueue(10, i, glassCats[i].sortZ)
+        enqueue(11, 0, kuhli.sortZ)
+        if (config.enableBottomFeeders) {
+            for (i in otos.indices) enqueue(1, i, otos[i].zDepth)
+            enqueue(2, 0, pleco.zDepth)
+            for (i in corys.indices) enqueue(3, i, corys[i].sortZ)
+            for (i in shrimps.indices) enqueue(4, i, shrimps[i].zDepth)
+            enqueue(5, 0, snail.zDepth)
+        }
+        for (i in 1 until qCount) {
+            val kK = drawKind[i]; val kI = drawIdx[i]; val kZ = drawZ[i]
+            var j = i - 1
+            while (j >= 0 && drawZ[j] < kZ) {
+                drawKind[j + 1] = drawKind[j]; drawIdx[j + 1] = drawIdx[j]; drawZ[j + 1] = drawZ[j]
+                j--
+            }
+            drawKind[j + 1] = kK; drawIdx[j + 1] = kI; drawZ[j + 1] = kZ
+        }
+        gpuQueueCount = qCount
+    }
+
+    internal fun getGpuStaticKey(w: Int, h: Int, waterClarity: Float): Int {
+        var k = w
+        k = k * 31 + h
+        k = k * 31 + tankY.roundToInt()
+        k = k * 31 + tankW.roundToInt()
+        k = k * 31 + tankH.roundToInt()
+        k = k * 31 + (waterClarity * 20f).roundToInt()
+        k = k * 31 + computeStaticPalHash()
+        return k
+    }
+
+    internal fun getGpuAtlasKey(): Int {
+        var k = morphVersion
+        k = k * 31 + aqPal.contour
+        k = k * 31 + aqPal.fernHi
+        k = k * 31 + aqPal.fernDark
+        k = k * 31 + aqPal.plantFront
+        k = k * 31 + aqPal.cryptBronze
+        k = k * 31 + aqPal.mossHi
+        k = k * 31 + (if (aqPal.isAmoled) 1 else 0)
+        return k
+    }
+
+    internal fun bakeGpuBackdropBitmap(w: Int, h: Int, waterClarity: Float, isBatterySaver: Boolean): Bitmap {
+        val bmp = Bitmap.createBitmap(w.coerceAtLeast(240), h.coerceAtLeast(320), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
+        c.save()
+        c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
+        drawStaticWaterAndSeams(c)
+        drawStaticRaysAndShade(c, waterClarity, isBatterySaver)
+        drawBackgroundFlora(c, isBatterySaver)
+        drawStaticSubstrate(c)
+        drawAdaGlassHardware(c)
+        drawInteriorDepthVignette(c)
+        c.restore()
+        // Immediately free temporary bake-only radial bitmaps & gradients
+        gradPaint.shader = null
+        roomGrad = null; waterGrad = null; beamGrad = null; sandGrad = null
+        cachedRoomH = -1f; cachedWaterSpan = -1f; cachedBeamSpan = -1f; cachedSandSpan = -1f; cachedHaloCol = 0
+        wallHaloBitmap?.let { if (!it.isRecycled) it.recycle() }; wallHaloBitmap = null
+        interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }; interiorVignetteBitmap = null
+        return bmp
+    }
+
+    internal fun bakeGpuMidHardscapeBitmap(): Bitmap {
+        val midTopY = tankY + tankH * 0.25f
+        val midH = (tankH * 0.75f).roundToInt().coerceAtLeast(64)
+        val midW = tankW.roundToInt().coerceAtLeast(64)
+        val bmp = Bitmap.createBitmap(midW, midH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.translate(-tankX, -midTopY)
+        drawSculptedStone(c, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
+        drawSculptedStone(c, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
+        drawSculptedStone(c, tankX + tankW * 0.86f, sandY - tankH * 0.068f, tankW * 0.068f, tankH * 0.040f)
+        drawTaperedWoodCurve(c, 2, tankW * 0.016f, tankW * 0.005f, aqPal.woodDark)
+        drawTaperedWoodCurve(c, 0, tankW * 0.024f, tankW * 0.0055f, aqPal.woodMid)
+        drawTaperedWoodCurve(c, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
+        for (mt in mossTFracs) {
+            val mx = evalWoodMainX(mt)
+            val my = evalWoodMainY(mt) - tankH * 0.014f
+            val mr = tankW * (0.024f + (1f - mt) * 0.012f)
+            drawMossCushion(c, mx, my, mr)
+        }
+        drawMossCushion(c, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
+        drawAnubiasCluster(c, tankX + tankW * 0.64f, sandY - tankH * 0.13f, tankW * 0.00205f)
+        drawAnubiasCluster(c, tankX + tankW * 0.45f, sandY - tankH * 0.10f, tankW * 0.00175f)
+        return bmp
+    }
+
+    internal fun bakeGpuForeBotanicalsBitmap(): Bitmap {
+        val foreTopY = tankY + tankH * 0.76f
+        val foreH = (tankH * 0.24f).roundToInt().coerceAtLeast(32)
+        val foreW = tankW.roundToInt().coerceAtLeast(64)
+        val bmp = Bitmap.createBitmap(foreW, foreH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.translate(-tankX, -foreTopY)
+        drawSculptedStone(c, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
+        drawMossCushion(c, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
+        drawCatappaLeaf(c, tankX + tankW * 0.38f, sandY + tankH * 0.024f, 9f)
+        drawCatappaLeaf(c, tankX + tankW * 0.64f, sandY + tankH * 0.032f, -12f)
+        drawAlderCone(c, tankX + tankW * 0.46f, sandY + tankH * 0.030f)
+        drawAlderCone(c, tankX + tankW * 0.29f, sandY + tankH * 0.028f)
+        return bmp
+    }
+
+    /**
+     * Bakes EVERY Betta morph, community tankmate, front/back-glass cleaner view, swaying plant,
+     * floating canopy pad, and particle stamp at crisp native resolution into one 2048x1024 RGBA_8888 atlas.
+     * Reuses 100% of the hand-crafted Bezier Canvas painters with zero fogging so GLES shaders handle fog/sway!
+     */
+    internal fun bakeGpuSpriteAtlasBitmap(): Bitmap {
+        val bmp = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        val savedTankX = tankX; val savedTankY = tankY; val savedTankW = tankW
+        val savedTankH = tankH; val savedWaterY = waterY; val savedSandY = sandY
+        val savedSimTime = simTime
+
+        isBakingAtlas = true
+        try {
+            tankX = 0f; tankY = 0f; tankW = 1100f; tankH = 1100f; waterY = 0f; sandY = 1100f; simTime = 0f
+
+            // --- ROW 0: 3 Hero Bettas (512x256 each) + Floating Pad (256x256) + 4 Particle Stamps (128x128 each) ---
+            val seg = bettaSegLen()
+            for (bi in 0 until 3) {
+                val src = bettas[bi]
+                val tmp = BettaFish(
+                    variety = src.variety, bodyCol = src.bodyCol, bodyHi = src.bodyHi,
+                    finBase = src.finBase, finMid = src.finMid, finTip = src.finTip,
+                    spotCol = src.spotCol, restAnchorIdx = 0, hideAnchorIdx = 0
+                )
+                val ox = bi * 512f
+                val headX = ox + 340f
+                val cy = 128f
+                for (j in 0 until SPINE_N) {
+                    tmp.nx[j] = headX - j * seg
+                    tmp.ny[j] = cy
+                    tmp.nz[j] = 0f
+                }
+                tmp.smoothFacing = 1f
+                tmp.speed = 12f
+                tmp.swimPhase = 0f
+                tmp.pecPhase = 0f
+                tmp.flare = 0.22f
+                c.save()
+                c.clipRect(ox + 2f, 2f, ox + 510f, 254f)
+                drawArticulatedBetta(c, tmp, isBatterySaver = false)
+                c.restore()
+            }
+
+            // Floating Frogbit/Salvinia pad + trailing delicate roots at [1536..1792, 0..256]
+            c.save()
+            c.clipRect(1538f, 2f, 1790f, 254f)
+            val fcx = 1664f; val fcy = 52f
+            val padRx = 42f; val padRy = 13f
+            strokePaint.color = 0x9084B494.toInt()
+            strokePaint.strokeWidth = 1.6f
+            for (r in -2..2) {
+                val rootLen = 135f + (if (r == 0) 42f else if (abs(r) == 1) 18f else -12f)
+                detailPath.rewind()
+                detailPath.moveTo(fcx + r * padRx * 0.28f, fcy + padRy * 0.8f)
+                detailPath.quadTo(fcx + r * padRx * 0.42f, fcy + rootLen * 0.55f, fcx + r * padRx * 0.26f, fcy + rootLen)
+                c.drawPath(detailPath, strokePaint)
+            }
+            fillPaint.color = aqPal.plantFront
+            c.drawOval(fcx - padRx, fcy - padRy, fcx + padRx, fcy + padRy, fillPaint)
+            fillPaint.color = aqPal.mossHi
+            c.drawOval(fcx - padRx * 0.64f, fcy - padRy * 0.72f, fcx + padRx * 0.34f, fcy + padRy * 0.12f, fillPaint)
+            strokePaint.color = aqPal.contour
+            strokePaint.strokeWidth = 1.3f
+            c.drawOval(fcx - padRx, fcy - padRy, fcx + padRx, fcy + padRy, strokePaint)
+            fillPaint.color = 0xE8F6F2DF.toInt()
+            c.drawCircle(fcx + padRx * 0.14f, fcy - padRy * 0.55f, 5.2f, fillPaint)
+            fillPaint.color = 0xFFF2C94C.toInt()
+            c.drawCircle(fcx + padRx * 0.14f, fcy - padRy * 0.55f, 2.2f, fillPaint)
+            c.restore()
+
+            // Particle 1: Soft radial disc [1792..1920, 0..128]
+            gradPaint.shader = RadialGradient(1856f, 64f, 60f, 0xFFFFFFFF.toInt(), 0x00FFFFFF, Shader.TileMode.CLAMP)
+            c.drawCircle(1856f, 64f, 60f, gradPaint)
+            gradPaint.shader = null
+
+            // Particle 2: Crisp translucent glass bubble ring [1920..2048, 0..128]
+            fillPaint.color = 0x22FFFFFF
+            c.drawCircle(1984f, 64f, 50f, fillPaint)
+            strokePaint.color = 0xE8FFFFFF.toInt()
+            strokePaint.strokeWidth = 5.5f
+            c.drawCircle(1984f, 64f, 48f, strokePaint)
+            fillPaint.color = 0xF0FFFFFF.toInt()
+            c.drawOval(1956f, 34f, 1978f, 50f, fillPaint)
+
+            // Particle 3: Organic shimmering caustic patch [1792..1920, 128..256]
+            gradPaint.shader = RadialGradient(1856f, 192f, 56f, 0xAAFFFFFF.toInt(), 0x00FFFFFF, Shader.TileMode.CLAMP)
+            c.drawOval(1802f, 152f, 1910f, 232f, gradPaint)
+            gradPaint.shader = null
+            strokePaint.color = 0x99FFFFFF.toInt()
+            strokePaint.strokeWidth = 3.5f
+            c.drawOval(1814f, 166f, 1898f, 218f, strokePaint)
+
+            // Particle 4: Outlined pellet/wafer disc [1920..2048, 128..256]
+            fillPaint.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(1984f, 192f, 44f, fillPaint)
+            strokePaint.color = 0x8814201C.toInt()
+            strokePaint.strokeWidth = 5f
+            c.drawCircle(1984f, 192f, 44f, strokePaint)
+
+            // --- ROW 1: 8 Community Tankmates (256x256 each) ---
+            // [0..256, 256..512]: Active Shoal Fish
+            c.save()
+            c.clipRect(2f, 258f, 254f, 510f)
+            val tmpRas = HarlequinRasbora(x = 128f, y = 384f, z = 0f, phase = 0f, smoothFacing = 1f, smoothPitch = 0f)
+            drawHarlequinRasbora(c, tmpRas)
+            c.restore()
+
+            // [256..512, 256..512]: Active Pair Fish (Glass Catfish / Honey Gourami)
+            c.save()
+            c.clipRect(258f, 258f, 510f, 510f)
+            c.translate(384f - 550f, 384f - 550f)
+            val tmpPair = GlassCatfish(normX = 0.5f, normY = 0.5f, zDepth = 0f, phase = 0f, smoothFacing = 1f, smoothPitch = 0f)
+            drawGlassCatfish(c, tmpPair)
+            c.restore()
+
+            // [512..768, 256..512]: Banded Kuhli Loach (baked straight horizontal for live GPU 10-joint bending!)
+            val savedKx = kuhli.kx.copyOf(); val savedKy = kuhli.ky.copyOf(); val savedKz = kuhli.zDepth
+            try {
+                kuhli.zDepth = 0f
+                for (i in 0 until KUHLI_N) {
+                    kuhli.kx[i] = 732f - i * 21.0f
+                    kuhli.ky[i] = 384f
+                }
+                c.save()
+                c.clipRect(514f, 258f, 766f, 510f)
+                drawKuhliLoach(c)
+                c.restore()
+            } finally {
+                savedKx.copyInto(kuhli.kx); savedKy.copyInto(kuhli.ky); kuhli.zDepth = savedKz
+            }
+
+            // [768..1024, 256..512]: Otocinclus Side/Transit View
+            c.save()
+            c.clipRect(770f, 258f, 1022f, 510f)
+            c.translate(896f - 550f, 384f - 550f)
+            val tmpOtoSide = OtoCleaner(SurfacePlane.TRANSIT, 0.5f, 0.5f, 0f, 0f, 0f, phase = 0f)
+            drawOtocinclus(c, tmpOtoSide)
+            c.restore()
+
+            // [1024..1280, 256..512]: Star Cleaner (Pleco / Hillstream Loach) Side/Wood + Row 3 Front/Back views
+            val savedPlPlane = pleco.plane; val savedPlNx = pleco.normX; val savedPlNy = pleco.normY
+            val savedPlZ = pleco.zDepth; val savedPlAng = pleco.angleRad; val savedPlPh = pleco.phase
+            try {
+                pleco.normX = 0.5f; pleco.normY = 0.5f; pleco.zDepth = 0f; pleco.phase = 0f
+                pleco.plane = SurfacePlane.TRANSIT; pleco.angleRad = 0f
+                c.save(); c.clipRect(1026f, 258f, 1278f, 510f); c.translate(1152f - 550f, 384f - 550f)
+                drawBristlenosePleco(c); c.restore()
+
+                pleco.plane = SurfacePlane.FRONT_GLASS; pleco.angleRad = -PI.toFloat() * 0.5f
+                c.save(); c.clipRect(514f, 770f, 766f, 1022f); c.translate(640f - 550f, 896f - 550f)
+                drawBristlenosePleco(c); c.restore()
+
+                pleco.plane = SurfacePlane.BACK_GLASS; pleco.angleRad = -PI.toFloat() * 0.5f
+                c.save(); c.clipRect(770f, 770f, 1022f, 1022f); c.translate(896f - 550f, 896f - 550f)
+                drawBristlenosePleco(c); c.restore()
+            } finally {
+                pleco.plane = savedPlPlane; pleco.normX = savedPlNx; pleco.normY = savedPlNy
+                pleco.zDepth = savedPlZ; pleco.angleRad = savedPlAng; pleco.phase = savedPlPh
+            }
+
+            // [1280..1536, 256..512]: Panda Corydoras
+            c.save()
+            c.clipRect(1282f, 258f, 1534f, 510f)
+            val coryY0 = sandFloorYAtZ(0f) - tankH * 0.006f
+            c.translate(1408f - 550f, 384f - coryY0)
+            val tmpCory = CoryCatfish(0.5f, 0.95f, 0f, 0.5f, 0f, 1f, 0f, phase = 0f)
+            drawCorydoras(c, tmpCory)
+            c.restore()
+
+            // [1536..1792, 256..512]: Active Designer Shrimp Morph
+            c.save()
+            c.clipRect(1538f, 258f, 1790f, 510f)
+            val tmpShrimp = CherryShrimp(
+                homeKind = 0, t = 0.5f, zDepth = 0f, dir = 1f,
+                hopProgress = 0.5f, hopStartX = 1664f, hopEndX = 1664f,
+                hopStartY = 384f + tankH * 0.046f, hopEndY = 384f + tankH * 0.046f, phase = 0f
+            )
+            drawCherryShrimp(c, tmpShrimp)
+            c.restore()
+
+            // [1792..2048, 256..512] & [1024..1280, 768..1024]: Mystery Snail Side + Front-Glass Ventral views
+            val savedSnPlane = snail.plane; val savedSnNx = snail.normX; val savedSnNy = snail.normY
+            val savedSnZ = snail.zDepth; val savedSnAng = snail.angleRad; val savedSnDir = snail.dir; val savedSnRet = snail.retractTimer
+            try {
+                snail.normX = 0.5f; snail.normY = 0.5f; snail.zDepth = 0f; snail.dir = 1f; snail.retractTimer = 0f
+                snail.plane = SurfacePlane.STONE
+                val snY0 = sandFloorYAtZ(0f) + tankH * 0.008f
+                c.save(); c.clipRect(1794f, 258f, 2046f, 510f); c.translate(1920f - 550f, 384f - snY0)
+                drawMysterySnail(c); c.restore()
+
+                snail.plane = SurfacePlane.FRONT_GLASS; snail.angleRad = -PI.toFloat() * 0.5f
+                c.save(); c.clipRect(1026f, 770f, 1278f, 1022f); c.translate(1152f - 550f, 896f - 550f)
+                drawMysterySnail(c); c.restore()
+            } finally {
+                snail.plane = savedSnPlane; snail.normX = savedSnNx; snail.normY = savedSnNy
+                snail.zDepth = savedSnZ; snail.angleRad = savedSnAng; snail.dir = savedSnDir; snail.retractTimer = savedSnRet
+            }
+
+            // --- ROW 2: Swaying Botanicals (512x256 each, root anchored at bottom y = 758) ---
+            c.save(); c.clipRect(2f, 514f, 510f, 766f)
+            drawJavaFernCluster(c, 256f, 756f, 218f, isBatterySaver = false)
+            c.restore()
+
+            c.save(); c.clipRect(514f, 514f, 1022f, 766f)
+            drawCryptocoryneRosette(c, 768f, 754f, 4.6f)
+            c.restore()
+
+            c.save(); c.clipRect(1026f, 514f, 1534f, 766f)
+            drawHairgrassTuft(c, 1280f, 758f, 210f)
+            c.restore()
+
+            c.save(); c.clipRect(1538f, 514f, 2046f, 766f)
+            sandY = 760f
+            drawVallisneriaGroup(c, 1792f, 224f, 4, aqPal.plantFront, 0f, 1.85f, 0f)
+            sandY = 1100f
+            c.restore()
+
+            // --- ROW 3: Front/Back Glass Oto views + Solid White Utility Tile ---
+            c.save(); c.clipRect(2f, 770f, 254f, 1022f); c.translate(128f - 550f, 896f - 550f)
+            drawOtocinclus(c, OtoCleaner(SurfacePlane.FRONT_GLASS, 0.5f, 0.5f, 0f, -PI.toFloat() * 0.5f, 0f, phase = 0f))
+            c.restore()
+
+            c.save(); c.clipRect(258f, 770f, 510f, 1022f); c.translate(384f - 550f, 896f - 550f)
+            drawOtocinclus(c, OtoCleaner(SurfacePlane.BACK_GLASS, 0.5f, 0.5f, 0f, -PI.toFloat() * 0.5f, 0f, phase = 0f))
+            c.restore()
+
+            fillPaint.color = 0xFFFFFFFF.toInt()
+            c.drawRect(1288f, 776f, 1528f, 1016f, fillPaint)
+        } finally {
+            isBakingAtlas = false
+            tankX = savedTankX; tankY = savedTankY; tankW = savedTankW
+            tankH = savedTankH; waterY = savedWaterY; sandY = savedSandY
+            simTime = savedSimTime
+        }
+        return bmp
+    }
+
+    internal fun renderGpuCatOverlay(target: Bitmap, fullW: Float, fullH: Float) {
+        target.eraseColor(0)
+        if (catState == CatState.HIDDEN) return
+        val c = Canvas(target)
+        val sx = target.width.toFloat() / fullW.coerceAtLeast(1f)
+        val sy = target.height.toFloat() / fullH.coerceAtLeast(1f)
+        c.scale(sx, sy)
+        c.save()
+        c.clipRect(0f, 0f, fullW, tankY + 2f)
+        drawCatBehindGlass(c)
+        c.restore()
+        drawCatTailPeek(c)
+        drawCatPawOverlay(c)
+    }
+
+    // Zero-allocation read-only accessors for AquariumGlesRenderer
+    internal val gpuTankX: Float get() = tankX
+    internal val gpuTankY: Float get() = tankY
+    internal val gpuTankW: Float get() = tankW
+    internal val gpuTankH: Float get() = tankH
+    internal val gpuWaterY: Float get() = waterY
+    internal val gpuSandY: Float get() = sandY
+    internal val gpuLampY: Float get() = lampY
+    internal val gpuLampW: Float get() = lampW
+    internal val gpuLampPulseTimer: Float get() = lampPulseTimer
+    internal val gpuSimTime: Float get() = simTime
+    internal val gpuLeftPlantBend: Float get() = leftPlantBend
+    internal val gpuRightPlantBend: Float get() = rightPlantBend
+    internal val gpuFogColor: Int get() = aqPal.fogColor
+    internal val gpuCausticColor: Int get() = aqPal.caustic
+    internal val gpuGlassEdgeColor: Int get() = aqPal.glassEdge
+    internal val gpuGlassTintColor: Int get() = aqPal.glassTint
+    internal val gpuLampGlowColor: Int get() = aqPal.lampGlow
+    internal val gpuBubbleColor: Int get() = aqPal.bubbleColor
+    internal val gpuMoteColor: Int get() = aqPal.moteColor
+    internal val gpuIsAmoled: Boolean get() = aqPal.isAmoled
+    internal val gpuIsNight: Boolean get() = aqPal.isNight
+    internal val gpuCatActive: Boolean get() = catState != CatState.HIDDEN
+    internal val gpuBubbleNestCount: Int get() = bubbleNestCount
+    internal val gpuQCount: Int get() = gpuQueueCount
+    internal fun gpuDrawKindAt(q: Int): Int = drawKind[q]
+    internal fun gpuDrawIdxAt(q: Int): Int = drawIdx[q]
+    internal fun gpuBettaSpineX(idx: Int): FloatArray = bettas[idx].nx
+    internal fun gpuBettaSpineY(idx: Int): FloatArray = bettas[idx].ny
+    internal fun gpuBettaSpineZ(idx: Int): FloatArray = bettas[idx].nz
+    internal fun gpuBettaSmoothFacing(idx: Int): Float = bettas[idx].smoothFacing
+    internal fun gpuBettaSwimPhase(idx: Int): Float = bettas[idx].swimPhase
+    internal fun gpuBettaSpeed(idx: Int): Float = bettas[idx].speed
+    internal fun gpuBettaFlare(idx: Int): Float = bettas[idx].flare
+    internal fun gpuBettaBodyCol(idx: Int): Int = bettas[idx].bodyCol
+    internal fun gpuBettaSegLen(): Float = bettaSegLen()
+    internal fun gpuRasboraX(idx: Int): Float = rasboras[idx].x
+    internal fun gpuRasboraY(idx: Int): Float = rasboras[idx].y
+    internal fun gpuRasboraZ(idx: Int): Float = rasboras[idx].z
+    internal fun gpuRasboraFacing(idx: Int): Float = rasboras[idx].smoothFacing
+    internal fun gpuRasboraPitch(idx: Int): Float = rasboras[idx].smoothPitch
+    internal fun gpuRasboraPhase(idx: Int): Float = rasboras[idx].phase
+    internal fun gpuGlassCatX(idx: Int): Float = tankX + glassCats[idx].normX * tankW
+    internal fun gpuGlassCatY(idx: Int): Float = waterY + glassCats[idx].normY * (sandY - waterY).coerceAtLeast(60f)
+    internal fun gpuGlassCatZ(idx: Int): Float = glassCats[idx].zDepth
+    internal fun gpuGlassCatFacing(idx: Int): Float = glassCats[idx].smoothFacing
+    internal fun gpuGlassCatPitch(idx: Int): Float = glassCats[idx].smoothPitch + sin(glassCats[idx].phase * 0.35f) * 2.0f
+    internal fun gpuGlassCatPhase(idx: Int): Float = glassCats[idx].phase
+    internal val gpuKuhliX: FloatArray get() = kuhli.kx
+    internal val gpuKuhliY: FloatArray get() = kuhli.ky
+    internal val gpuKuhliZ: Float get() = kuhli.zDepth
+    internal fun gpuOtoX(idx: Int): Float = tankX + otos[idx].normX * tankW
+    internal fun gpuOtoY(idx: Int): Float = waterY + otos[idx].normY * (sandY - waterY).coerceAtLeast(60f)
+    internal fun gpuOtoZ(idx: Int): Float = otos[idx].zDepth
+    internal fun gpuOtoAngleRad(idx: Int): Float = otos[idx].angleRad
+    internal fun gpuOtoPhase(idx: Int): Float = otos[idx].phase
+    internal fun gpuOtoPlaneKind(idx: Int): Int = when (otos[idx].plane) {
+        SurfacePlane.FRONT_GLASS -> 0
+        SurfacePlane.BACK_GLASS -> 1
+        else -> 2
+    }
+    internal fun gpuPlecoX(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainX(pleco.woodT) else tankX + pleco.normX * tankW
+    internal fun gpuPlecoY(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainY(pleco.woodT) - tankH * 0.015f else waterY + pleco.normY * (sandY - waterY).coerceAtLeast(60f)
+    internal fun gpuPlecoZ(): Float = pleco.zDepth
+    internal fun gpuPlecoAngleRad(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainAng(pleco.woodT) else pleco.angleRad
+    internal fun gpuPlecoDir(): Float = if (pleco.plane == SurfacePlane.WOOD) pleco.woodDir else 1f
+    internal fun gpuPlecoPhase(): Float = pleco.phase
+    internal fun gpuPlecoPlaneKind(): Int = when (pleco.plane) {
+        SurfacePlane.FRONT_GLASS -> 0
+        SurfacePlane.BACK_GLASS -> 1
+        else -> 2
+    }
+    internal fun gpuCoryX(idx: Int): Float = tankX + corys[idx].normX * tankW
+    internal fun gpuCoryY(idx: Int): Float = if (corys[idx].dashPhase > 0f) {
+        val arch = sin(corys[idx].dashPhase * PI.toFloat())
+        sandFloorYAtZ(corys[idx].zDepth) - arch * (sandY - waterY) * 0.88f
+    } else {
+        sandFloorYAtZ(corys[idx].zDepth) - tankH * 0.006f
+    }
+    internal fun gpuCoryZ(idx: Int): Float = corys[idx].zDepth
+    internal fun gpuCoryDir(idx: Int): Float = corys[idx].dir
+    internal fun gpuCoryPitch(idx: Int): Float = if (corys[idx].dashPhase > 0f) (if (corys[idx].dashPhase < 0.5f) -38f else 38f) else (sin(corys[idx].phase * 0.65f) * 4.5f)
+    internal fun gpuCoryPhase(idx: Int): Float = corys[idx].phase
+    internal fun gpuShrimpX(idx: Int): Float {
+        val s = shrimps[idx]
+        return if (s.hopProgress > 0f) s.hopStartX + (s.hopEndX - s.hopStartX) * s.hopProgress.coerceIn(0f, 1f)
+        else evalShrimpHomeX(s.homeKind, s.t) + if (s.homeKind >= 2) sin(simTime * 0.45f + s.phase) * tankW * 0.010f else 0f
+    }
+    internal fun gpuShrimpY(idx: Int): Float {
+        val s = shrimps[idx]
+        return if (s.hopProgress > 0f) {
+            val u = s.hopProgress.coerceIn(0f, 1f)
+            s.hopStartY + (s.hopEndY - s.hopStartY) * u - sin(u * PI.toFloat()) * (tankH * 0.046f)
+        } else evalShrimpHomeY(s.homeKind, s.t)
+    }
+    internal fun gpuShrimpZ(idx: Int): Float = shrimps[idx].zDepth
+    internal fun gpuShrimpDir(idx: Int): Float = shrimps[idx].dir
+    internal fun gpuShrimpAngleDeg(idx: Int): Float {
+        val s = shrimps[idx]
+        return if (s.hopProgress > 0f) -20f * cos(s.hopProgress.coerceIn(0f, 1f) * PI.toFloat()) * s.dir
+        else when (s.homeKind) {
+            0 -> evalWoodMainAng(s.t) * (180f / PI.toFloat()) * 0.45f
+            1 -> evalWoodUpperAng(s.t) * (180f / PI.toFloat()) * 0.45f
+            else -> 0f
+        }
+    }
+    internal fun gpuSnailX(): Float = tankX + snail.normX * tankW
+    internal fun gpuSnailY(): Float = if (snail.plane == SurfacePlane.FRONT_GLASS || snail.plane == SurfacePlane.BACK_GLASS) {
+        waterY + snail.normY * (sandY - waterY).coerceAtLeast(60f)
+    } else {
+        sandFloorYAtZ(snail.zDepth) + tankH * 0.008f
+    }
+    internal fun gpuSnailZ(): Float = snail.zDepth
+    internal fun gpuSnailDir(): Float = snail.dir
+    internal fun gpuSnailAngleRad(): Float = snail.angleRad
+    internal fun gpuSnailIsFrontGlass(): Boolean = snail.plane == SurfacePlane.FRONT_GLASS
+    internal val gpuFloaterFracs: FloatArray get() = floaterLiveFracs
+    internal val gpuWaveH: FloatArray get() = waveH
+    internal val gpuBubbleCount: Int get() = bubbles.size
+    internal fun gpuBubbleActive(i: Int): Boolean = bubbles[i].active
+    internal fun gpuBubbleX(i: Int): Float = bubbles[i].x
+    internal fun gpuBubbleY(i: Int): Float = bubbles[i].y
+    internal fun gpuBubbleR(i: Int): Float = bubbles[i].r
+    internal val gpuPelletCount: Int get() = pellets.size
+    internal fun gpuPelletActive(i: Int): Boolean = pellets[i].active
+    internal fun gpuPelletX(i: Int): Float = pellets[i].x
+    internal fun gpuPelletY(i: Int): Float = pellets[i].y
+    internal fun gpuPelletZ(i: Int): Float = pellets[i].z
+    internal fun gpuPelletIsWafer(i: Int): Boolean = pellets[i].isWafer
+    internal val gpuMoteCount: Int get() = motes.size
+    internal fun gpuMoteX(i: Int): Float = tankX + ((motes[i].nx + sin(simTime * 0.25f + motes[i].phase) * 0.025f).coerceIn(0.02f, 0.98f)) * tankW
+    internal fun gpuMoteY(i: Int): Float = waterY + motes[i].ny * (sandY - waterY).coerceAtLeast(60f)
+    internal fun gpuMoteR(i: Int): Float = motes[i].r
+    internal val gpuSandPuffCount: Int get() = sandPuffs.size
+    internal fun gpuSandPuffActive(i: Int): Boolean = sandPuffs[i].active
+    internal fun gpuSandPuffX(i: Int): Float = sandPuffs[i].x
+    internal fun gpuSandPuffY(i: Int): Float = sandPuffs[i].y
+    internal fun gpuSandPuffAlpha(i: Int): Float = (1f - (sandPuffs[i].age / sandPuffs[i].maxAge).coerceIn(0f, 1f))
+    internal fun gpuSandFloorYAtZ(z: Float): Float = sandFloorYAtZ(z)
+
     companion object {
-        private const val SPINE_N = 12
-        private const val KUHLI_N = 10
+        internal const val SPINE_N = 12
+        internal const val KUHLI_N = 10
     }
 }

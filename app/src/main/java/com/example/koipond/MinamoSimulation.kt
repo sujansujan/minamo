@@ -283,19 +283,6 @@ class SurfaceInsect(
     var phase: Float = 0f
 )
 
-class ShorelineAmphibian(
-    var isTurtle: Boolean = false,
-    var diveHideTimer: Float = 0f,
-    var tongueTimer: Float = 0f,
-    var blinkPhase: Float = 0f
-)
-
-class SurfaceDrifter(
-    var isPaperBoat: Boolean = true,
-    var colX: Float = 10f,
-    var vx: Float = 1.4f
-)
-
 class ShootingStar(
     var active: Boolean = false,
     var colX: Float = 0f,
@@ -420,8 +407,6 @@ class MinamoSimulation {
     )
 
     val surfaceInsect = SurfaceInsect()
-    val shoreAmphibian = ShorelineAmphibian()
-    val surfaceDrifter = SurfaceDrifter()
     val shootingStar = ShootingStar()
 
     var landmarkColFrac = 0.48f
@@ -516,8 +501,7 @@ class MinamoSimulation {
     private var lighthouseFlashTimer = 0f
     private var lanternPulseTimer = 0f
     private var chargingBubbleCooldown = 0f
-    private var lastIsOceanBiome = true
-    private var lastSceneBiome = SceneBiome.OCEAN
+    private var lastSceneBiome = SceneBiome.AQUARIUM
     private val bioPlankton = Array(28) { BioPlankton() }
     private var nextPlanktonIdx = 0
 
@@ -539,8 +523,36 @@ class MinamoSimulation {
     private val creatureRenderer by lazy(LazyThreadSafetyMode.NONE) { MarineCreatureRenderer() }
     private val sceneRenderer by lazy(LazyThreadSafetyMode.NONE) { OceanSceneRenderer() }
     private val aquariumEngineLazy = lazy(LazyThreadSafetyMode.NONE) { AquariumBiotopeEngine() }
-    private val aquariumEngine: AquariumBiotopeEngine
+    internal val aquariumEngine: AquariumBiotopeEngine
         get() = aquariumEngineLazy.value
+
+    internal fun stepAquariumForGpu(
+        w: Float,
+        h: Float,
+        dt: Float,
+        config: WallpaperConfig,
+        parallaxX: Float,
+        parallaxY: Float,
+        isBatterySaver: Boolean,
+        isWallpaperMode: Boolean,
+        isSystemDark: Boolean
+    ): AquariumBiotopeEngine {
+        val snapshot = TimeOfDayPalette.resolve(
+            mode = config.timeCycleMode,
+            family = config.paletteFamily,
+            themeMode = config.themeMode,
+            isSystemDark = isSystemDark
+        )
+        lastResolvedSnapshot = snapshot
+        if (lastSceneBiome != SceneBiome.AQUARIUM) {
+            releaseOceanBackdropCache()
+            lastSceneBiome = SceneBiome.AQUARIUM
+        }
+        val aq = aquariumEngine
+        aq.stepSimulationForGpu(w, h, dt, config, snapshot, parallaxX, parallaxY, isBatterySaver, isWallpaperMode)
+        hasHighMotionActivity = aq.isHighMotion
+        return aq
+    }
 
     val activeAquariumSummary: String
         get() = aquariumEngine.activeCommunitySummary
@@ -714,11 +726,6 @@ class MinamoSimulation {
 
         activeSpeciesSummary = "${shuffledHeroes[0].displayName}, ${shuffledHeroes[1].displayName}, ${shuffledHeroes[2].displayName}, ${schoolSp.displayName}"
         landmarkColFrac = 0.36f + rand.nextFloat() * 0.28f
-
-        shoreAmphibian.isTurtle = rand.nextBoolean()
-        shoreAmphibian.diveHideTimer = 0f
-        surfaceDrifter.isPaperBoat = rand.nextBoolean()
-        surfaceDrifter.colX = rand.nextFloat() * (gridCols * 0.6f) + 6f
 
         val minR = waterlineRow + 5
         val maxR = (gridRows - 8).coerceAtLeast(minR + 20)
@@ -1011,12 +1018,6 @@ class MinamoSimulation {
         val c = (screenX / cellWidthPx).coerceIn(2f, (gridCols - 3).toFloat())
         val r = (screenY / cellHeightPx).coerceIn(2f, (gridRows - 4).toFloat())
 
-        if (!lastIsOceanBiome && abs(c - (gridCols - 9)) < 8f && abs(r - waterlineRow) < 6f && shoreAmphibian.diveHideTimer <= 0f) {
-            shoreAmphibian.diveHideTimer = 9.0f
-            injectSurfaceRipple((gridCols - 10).toFloat(), 5.2f)
-            return
-        }
-
         // Tactile Easter Egg 1: Tap a passing Whale or Orca to trigger an immediate blowhole spout!
         if (oceanVisitor.active && oceanVisitor.species.canSpout) {
             val sp = oceanVisitor.species
@@ -1037,14 +1038,14 @@ class MinamoSimulation {
         }
 
         // Tactile Easter Egg 2: Tap the coastal Lighthouse to flash a golden beacon sweep!
-        if (lastIsOceanBiome && abs(c - (gridCols - 8f)) < 6.5f && abs(r - (waterlineRow - 2.5f)) < 6.0f) {
+        if (abs(c - (gridCols - 8f)) < 6.5f && abs(r - (waterlineRow - 2.5f)) < 6.0f) {
             lighthouseFlashTimer = 2.8f
             return
         }
 
         // Tactile Easter Egg 3: Tap the Giant Clam to snap its shell shut with a burst of pearl bubbles!
         val tapFloorRow = (gridRows - 2).toFloat()
-        if (lastIsOceanBiome) {
+        run {
             val clamCol = (gridCols * 0.72f).coerceIn(12f, (gridCols - 14).toFloat())
             if (abs(c - clamCol) < 6.5f && abs(r - (tapFloorRow - 1.5f)) < 5.5f) {
                 clamSnapTimer = 2.8f
@@ -1229,8 +1230,6 @@ class MinamoSimulation {
         val floorRow = rows - 2
         val underwaterRows = (rows - splitRow).coerceAtLeast(1)
         val isTrueBlackOled = (config.paletteFamily == PaletteFamily.AMOLED && !pal.isLightSurface)
-        val isOceanBiome = (config.sceneBiome == SceneBiome.OCEAN)
-        lastIsOceanBiome = isOceanBiome
         if (clamSnapTimer > 0f) clamSnapTimer = (clamSnapTimer - clampedDt).coerceAtLeast(0f)
         if (lighthouseFlashTimer > 0f) lighthouseFlashTimer = (lighthouseFlashTimer - clampedDt).coerceAtLeast(0f)
         if (lanternPulseTimer > 0f) lanternPulseTimer = (lanternPulseTimer - clampedDt).coerceAtLeast(0f)
@@ -1455,45 +1454,24 @@ class MinamoSimulation {
             }
         }
 
-        // Update sky & horizon dynamic actors (seabirds, sailboat, clam, frog/turtle, drifter, dragonfly)
-        if (isOceanBiome) {
-            if (!snapshot.isNight) {
-                val birdCount = if (isBatterySaver) 2 else seabirds.size
-                for (bIdx in 0 until birdCount) {
-                    val bird = seabirds[bIdx]
-                    bird.flapPhase = (bird.flapPhase + clampedDt * 2.8f) % 62.831855f
-                    bird.colX += bird.vx * clampedDt
-                    if (bird.colX > cols + 8f) bird.colX = -6f
-                    if (bird.colX < -8f) bird.colX = (cols + 6).toFloat()
-                }
+        // Update ocean sky & horizon dynamic actors (seabirds, sailboat, giant clam)
+        if (!snapshot.isNight) {
+            val birdCount = if (isBatterySaver) 2 else seabirds.size
+            for (bIdx in 0 until birdCount) {
+                val bird = seabirds[bIdx]
+                bird.flapPhase = (bird.flapPhase + clampedDt * 2.8f) % 62.831855f
+                bird.colX += bird.vx * clampedDt
+                if (bird.colX > cols + 8f) bird.colX = -6f
+                if (bird.colX < -8f) bird.colX = (cols + 6).toFloat()
             }
-            distantBoatCol += 0.48f * clampedDt
-            if (distantBoatCol > cols + 6f) distantBoatCol = -8f
+        }
+        distantBoatCol += 0.48f * clampedDt
+        if (distantBoatCol > cols + 6f) distantBoatCol = -8f
 
-            clamOpenPhase = (clamOpenPhase + clampedDt * 0.45f) % 6.2831855f
-            val clamColFloat = (cols * 0.72f + pShiftCols * 0.45f).coerceIn(12f, (cols - 14).toFloat())
-            if (sin(clamOpenPhase) > 0.65f && sin(clamOpenPhase * 12f) > 0.96f) {
-                emitMouthBubble(clamColFloat, (floorRow - 2).toFloat(), 0.42f)
-            }
-        } else {
-            if (shoreAmphibian.diveHideTimer > 0f) {
-                shoreAmphibian.diveHideTimer = (shoreAmphibian.diveHideTimer - clampedDt).coerceAtLeast(0f)
-            } else {
-                shoreAmphibian.blinkPhase = (shoreAmphibian.blinkPhase + clampedDt * 2.0f) % 6.2831855f
-                if (shoreAmphibian.tongueTimer > 0f) {
-                    shoreAmphibian.tongueTimer = (shoreAmphibian.tongueTimer - clampedDt).coerceAtLeast(0f)
-                }
-                val rockCol = (cols - 11).toFloat()
-                if (!shoreAmphibian.isTurtle && !snapshot.isNight) {
-                    val distFly = rockCol - surfaceInsect.colX
-                    if (distFly in 2f..8f && shoreAmphibian.tongueTimer <= 0f) {
-                        shoreAmphibian.tongueTimer = 0.28f
-                    }
-                }
-            }
-            surfaceDrifter.colX += surfaceDrifter.vx * clampedDt
-            if (surfaceDrifter.colX > cols - 18) surfaceDrifter.vx = -1.2f
-            if (surfaceDrifter.colX < 8f) surfaceDrifter.vx = 1.2f
+        clamOpenPhase = (clamOpenPhase + clampedDt * 0.45f) % 6.2831855f
+        val clamColFloat = (cols * 0.72f + pShiftCols * 0.45f).coerceIn(12f, (cols - 14).toFloat())
+        if (sin(clamOpenPhase) > 0.65f && sin(clamOpenPhase * 12f) > 0.96f) {
+            emitMouthBubble(clamColFloat, (floorRow - 2).toFloat(), 0.42f)
         }
 
         // Reactive underwater kelp physics (swaying with oceanCurrent + parting for fish/predators!)
@@ -1648,36 +1626,31 @@ class MinamoSimulation {
 
         val lhX = ((cols - 8f) + pShiftCols * 0.12f).coerceIn(cols - 12f, cols - 4f) * cellWidthPx
         val isDuskOrNight = snapshot.isNight || pal.phaseName == "dusk" || pal.phaseName == "sunset" || pal.phaseName == "twilight"
-        val beaconOn = isOceanBiome && isDuskOrNight && sin(simTime * 1.85f) > 0.15f
+        val beaconOn = isDuskOrNight && sin(simTime * 1.85f) > 0.15f
 
-        if (isOceanBiome) {
-            if (!snapshot.isNight) {
-                val birdCount = if (isBatterySaver) 2 else seabirds.size
-                for (bIdx in 0 until birdCount) {
-                    val bird = seabirds[bIdx]
-                    val bx = (bird.colX + pShiftCols * 0.35f) * cellWidthPx
-                    val by = (splitRow * bird.rowFrac + sin(bird.flapPhase * 0.45f) * 0.85f).coerceIn(2f, (splitRow - 3.5f)) * cellHeightPx
-                    sceneRenderer.drawSeabird(
-                        canvas, bx, by, refPx * (0.036f - bIdx * 0.004f),
-                        bird.flapPhase, pal.cloudReedFg, calmScrim
-                    )
-                }
+        if (!snapshot.isNight) {
+            val birdCount = if (isBatterySaver) 2 else seabirds.size
+            for (bIdx in 0 until birdCount) {
+                val bird = seabirds[bIdx]
+                val bx = (bird.colX + pShiftCols * 0.35f) * cellWidthPx
+                val by = (splitRow * bird.rowFrac + sin(bird.flapPhase * 0.45f) * 0.85f).coerceIn(2f, (splitRow - 3.5f)) * cellHeightPx
+                sceneRenderer.drawSeabird(
+                    canvas, bx, by, refPx * (0.036f - bIdx * 0.004f),
+                    bird.flapPhase, pal.cloudReedFg, calmScrim
+                )
             }
-            val boatX = (distantBoatCol + pShiftCols * 0.18f) * cellWidthPx
-            val boatColor = TimeOfDayPalette.lerpColor(pal.skyHorizonBg, pal.cloudReedFg, 0.82f)
-            sceneRenderer.drawSailboat(
-                canvas, textPaint, boatX, waterLinePx, refPx * 0.056f,
-                boatColor, pal.fishFoam, pal.skyHorizonBg, simTime, isTrueBlackOled
-            )
-            sceneRenderer.drawLighthouse(
-                canvas, textPaint, lhX, waterLinePx, refPx * 0.070f,
-                pal.cloudReedFg, pal.fishGold, pal.skyHorizonBg, beaconOn, simTime, isTrueBlackOled,
-                extraFlash = lighthouseFlashTimer > 0f
-            )
-        } else {
-            sceneRenderer.drawShorelineReeds(canvas, cellWidthPx * 4.5f, waterLinePx, refPx * 0.065f, simTime, pal.kelpFg)
-            sceneRenderer.drawShorelineReeds(canvas, canvas.width - cellWidthPx * 4.5f, waterLinePx, refPx * 0.065f, simTime + 1.4f, pal.kelpFg)
         }
+        val boatX = (distantBoatCol + pShiftCols * 0.18f) * cellWidthPx
+        val boatColor = TimeOfDayPalette.lerpColor(pal.skyHorizonBg, pal.cloudReedFg, 0.82f)
+        sceneRenderer.drawSailboat(
+            canvas, textPaint, boatX, waterLinePx, refPx * 0.056f,
+            boatColor, pal.fishFoam, pal.skyHorizonBg, simTime, isTrueBlackOled
+        )
+        sceneRenderer.drawLighthouse(
+            canvas, textPaint, lhX, waterLinePx, refPx * 0.070f,
+            pal.cloudReedFg, pal.fishGold, pal.skyHorizonBg, beaconOn, simTime, isTrueBlackOled,
+            extraFlash = lighthouseFlashTimer > 0f
+        )
 
         // Sculpted Raindrops / Snowflakes & Expanding Water-Surface Splash Crowns
         if (effectiveWeather == WeatherMode.RAIN || effectiveWeather == WeatherMode.SNOW) {
@@ -1746,51 +1719,11 @@ class MinamoSimulation {
             refPx, simTime, calmScrim, isTrueBlackOled
         )
 
-        // 3C. Continuous Spring-Wave Meniscus & Zen Pond Floating Elements
+        // 3C. Continuous Spring-Wave Meniscus
         sceneRenderer.drawMeniscusWave(
             canvas, textPaint, cols, cellWidthPx, waterLinePx, cellHeightPx,
             waveHeight, simTime, pal.meniscusWaveFg, pal.waterBgTop, pal.isLightSurface, isTrueBlackOled
         )
-
-        if (!isOceanBiome) {
-            val pad1Col = (cols * 0.22f + sin(simTime * 0.6f) * 1.5f + pShiftCols)
-            val pad1BobPx = -waveHeight[pad1Col.roundToInt().coerceIn(0, cols - 1)] * cellHeightPx * 0.35f
-            sceneRenderer.drawLilyPadAndLotus(
-                canvas, textPaint, pad1Col * cellWidthPx, waterLinePx + pad1BobPx, refPx * 0.090f,
-                hasLotus = true, simTime, pal.lilyPadFg, pal.lotusFlowerFg, pal.waterBgTop, isTrueBlackOled
-            )
-            val pad2Col = (cols * 0.62f + cos(simTime * 0.5f) * 1.5f + pShiftCols)
-            val pad2BobPx = -waveHeight[pad2Col.roundToInt().coerceIn(0, cols - 1)] * cellHeightPx * 0.35f
-            sceneRenderer.drawLilyPadAndLotus(
-                canvas, textPaint, pad2Col * cellWidthPx, waterLinePx + pad2BobPx, refPx * 0.078f,
-                hasLotus = false, simTime + 1.5f, pal.lilyPadFg, pal.lotusFlowerFg, pal.waterBgTop, isTrueBlackOled
-            )
-
-            val rockX = (cols - 10.5f) * cellWidthPx
-            sceneRenderer.drawShoreRockAndAmphibian(
-                canvas, textPaint, rockX, waterLinePx, refPx * 0.088f,
-                isTurtle = shoreAmphibian.isTurtle,
-                isBlinking = sin(shoreAmphibian.blinkPhase) > 0.92f,
-                isHidden = shoreAmphibian.diveHideTimer > 0f,
-                showSplash = shoreAmphibian.diveHideTimer > 8.2f,
-                tongueOut = shoreAmphibian.tongueTimer > 0f,
-                rockColor = pal.pebbleFg,
-                amphColor = pal.lilyPadFg,
-                accentColor = pal.fishCoral,
-                eyeColor = pal.fishFoam,
-                skyBg = pal.skyHorizonBg,
-                isTrueBlackOled = isTrueBlackOled
-            )
-
-            val driftC = (surfaceDrifter.colX + pShiftCols * 0.4f)
-            val driftBobPx = -waveHeight[driftC.roundToInt().coerceIn(0, cols - 1)] * cellHeightPx * 0.35f
-            sceneRenderer.drawSurfaceDrifter(
-                canvas, driftC * cellWidthPx, waterLinePx + driftBobPx, refPx * 0.052f,
-                surfaceDrifter.isPaperBoat,
-                if (surfaceDrifter.isPaperBoat) pal.fishFoam else pal.fishCoral,
-                pal.skyHorizonBg, isTrueBlackOled
-            )
-        }
 
         // 3D. Background Seabed Layer: Cobbles, Giant Clam, Stone Battery Lantern & Food Pellets
         //     (Kelp Stalks & Foreground Coral/Anemone now render in Step 11's Unified 3D Z-Sort so fish weave between them!)
@@ -1799,14 +1732,12 @@ class MinamoSimulation {
             pal.pebbleFg, pal.waterBgDeep, isTrueBlackOled
         )
 
-        if (isOceanBiome) {
-            val clamX = (cols * 0.72f + pShiftCols * 0.45f).coerceIn(12f, (cols - 14).toFloat()) * cellWidthPx
-            val clamOpenFrac = if (clamSnapTimer > 0f) 0f else ((sin(clamOpenPhase) - 0.15f) / 0.85f).coerceIn(0f, 1f)
-            sceneRenderer.drawGiantClam(
-                canvas, textPaint, clamX, floorLinePx - 2f, refPx * 0.072f,
-                clamOpenFrac, pal.pebbleFg, pal.fishFoam, pal.waterBgDeep, isTrueBlackOled
-            )
-        }
+        val clamX = (cols * 0.72f + pShiftCols * 0.45f).coerceIn(12f, (cols - 14).toFloat()) * cellWidthPx
+        val clamOpenFrac = if (clamSnapTimer > 0f) 0f else ((sin(clamOpenPhase) - 0.15f) / 0.85f).coerceIn(0f, 1f)
+        sceneRenderer.drawGiantClam(
+            canvas, textPaint, clamX, floorLinePx - 2f, refPx * 0.072f,
+            clamOpenFrac, pal.pebbleFg, pal.fishFoam, pal.waterBgDeep, isTrueBlackOled
+        )
 
         val lmX = (landmarkColFrac * (cols - 12) + 6f + pShiftCols * 0.3f) * cellWidthPx
         val lanternGlowCol = if (!config.enableBatteryLantern || batteryPercent >= 50) {
@@ -2513,8 +2444,8 @@ class MinamoSimulation {
                 }
             }
 
-            // Clownfish naturally love hovering briefly near the foreground sea anemone in Ocean mode!
-            if (isOceanBiome && f.species == AsciiFishSpecies.CLOWNFISH && f.hoverTimer <= 0f && !f.isEvading) {
+            // Clownfish naturally love hovering briefly near the foreground sea anemone!
+            if (f.species == AsciiFishSpecies.CLOWNFISH && f.hoverTimer <= 0f && !f.isEvading) {
                 if (f.colX in 4f..16f && f.rowY > floorRow - 12f && sin(simTime * 0.8f + f.id) > 0.94f) {
                     f.hoverTimer = 2.0f
                 }
@@ -2749,11 +2680,9 @@ class MinamoSimulation {
         for (kIdx in 0 until kelpCount) {
             enqueueDrawable(6, kIdx, kelpStalks[kIdx].zDepth)
         }
-        // Kind 7: Ocean Biome Foreground Coral & Swaying Sea Anemone Outcrops (z=0.24 left, z=0.28 right)
-        if (isOceanBiome) {
-            enqueueDrawable(7, 0, 0.24f)
-            enqueueDrawable(7, 1, 0.28f)
-        }
+        // Kind 7: Ocean Foreground Coral & Swaying Sea Anemone Outcrops (z=0.24 left, z=0.28 right)
+        enqueueDrawable(7, 0, 0.24f)
+        enqueueDrawable(7, 1, 0.28f)
 
         // Insertion sort descending by zDepth (farthest/deepest draws first -> closest draws last on top!)
         for (i in 1 until drawCount) {
