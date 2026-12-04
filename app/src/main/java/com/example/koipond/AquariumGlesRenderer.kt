@@ -10,6 +10,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -58,17 +59,13 @@ internal class AquariumGlesRenderer {
         .asFloatBuffer()
     private var vertCount = 0
 
-    // Reusable spine normal scratch buffers (zero allocations)
-    private val tangX = FloatArray(AquariumBiotopeEngine.SPINE_N)
-    private val tangY = FloatArray(AquariumBiotopeEngine.SPINE_N)
-    private val upX = FloatArray(AquariumBiotopeEngine.SPINE_N)
-    private val upY = FloatArray(AquariumBiotopeEngine.SPINE_N)
-    private val ribX = FloatArray(17)
-    private val ribY = FloatArray(17)
-    private val ribUpX = FloatArray(17)
-    private val ribUpY = FloatArray(17)
-    private val ribScale = FloatArray(17)
-    private val ribU = FloatArray(17)
+    // Reusable smooth spline scratch buffers (zero allocations)
+    private val ribX = FloatArray(20)
+    private val ribY = FloatArray(20)
+    private val ribUpX = FloatArray(20)
+    private val ribUpY = FloatArray(20)
+    private val ribScale = FloatArray(20)
+    private val ribU = FloatArray(20)
 
     fun ensureGlInitialized(): Boolean {
         if (program != 0) return true
@@ -389,92 +386,89 @@ internal class AquariumGlesRenderer {
     }
 
     // =========================================================================
-    // SPINE-DEFORMED HERO BETTA & SERPENTINE KUHLI GPU RIBBONS
+    // FOLD-PROOF CURVED SILK BETTA MESH & SMOOTHED SERPENTINE KUHLI RIBBON
     // =========================================================================
 
     private fun emitBettaRibbon(aq: AquariumBiotopeEngine, idx: Int) {
         val nx = aq.gpuBettaSpineX(idx)
         val ny = aq.gpuBettaSpineY(idx)
         val nz = aq.gpuBettaSpineZ(idx)
-        val smoothFacing = aq.gpuBettaSmoothFacing(idx)
+        val smoothFacing = aq.gpuBettaSmoothFacing(idx).coerceIn(-1f, 1f)
         val swimPhase = aq.gpuBettaSwimPhase(idx)
         val speed = aq.gpuBettaSpeed(idx)
         val flare = aq.gpuBettaFlare(idx)
-        val segLen = aq.gpuBettaSegLen()
         val tankW = aq.gpuTankW
         val unitLen = (tankW * 0.074f).coerceIn(24f, 76f)
-        val atlasUnitScale = (unitLen / 76f) * (1f + flare * 0.08f)
+        val persp = aq.perspScale(nz[2])
+        val scale = (unitLen / 76f) * persp * (1f + flare * 0.06f)
         val spdNorm = (speed / tankW.coerceAtLeast(1f)).coerceIn(0f, 0.35f)
         val fog = aq.depthFog(nz[2])
         val inShaft = aq.isInLightShaft(nx[2])
         val brightness = if (inShaft) (if (aq.gpuIsNight) 1.07f else 1.13f) else 1.0f
 
-        val n = AquariumBiotopeEngine.SPINE_N
-        for (i in 0 until n) {
-            val pIdx = if (i == 0) 0 else i - 1
-            val nIdx = if (i == n - 1) n - 1 else i + 1
-            var tx = nx[pIdx] - nx[nIdx]
-            var ty = ny[pIdx] - ny[nIdx]
-            val len = hypot(tx, ty)
-            if (len < 0.01f) { tx = smoothFacing.coerceIn(-1f, 1f); ty = 0f } else { tx /= len; ty /= len }
-            tangX[i] = tx; tangY[i] = ty
-            val sideSign = if (tx >= 0f) 1f else -1f
-            val blendedSign = if (abs(tx) < 0.35f) smoothFacing else sideSign
-            var ux = ty * blendedSign
-            var uy = -abs(tx)
-            val fore = (len / (segLen * 0.72f)).coerceIn(0f, 1f)
-            ux *= fore
-            uy = uy * fore - (1f - fore * 0.65f)
-            val uLen = hypot(ux, uy).coerceAtLeast(0.001f)
-            upX[i] = ux / uLen; upY[i] = uy / uLen
-        }
+        // Anchor smoothly at torso center (nx[3], ny[3])
+        val cx = nx[3]
+        val cy = ny[3]
+        val facingSign = if (smoothFacing >= 0f) 1f else -1f
+        // Smooth 3D yaw foreshortening as Betta glides through a turn (never snaps or folds!)
+        val yawForeshorten = (0.42f + 0.58f * abs(smoothFacing)).coerceIn(0.42f, 1.0f)
 
-        // Baked Betta slot `idx` spans [ox..ox+512, 0..256]; head nx[0] was baked at ox + 340, seg = 7.92px
+        // Smooth pitch angle derived from head-to-mid torso vector, gently clamped to +/- 28 deg
+        val hdx = (nx[0] - nx[5]) * facingSign
+        val hdy = ny[0] - ny[5]
+        val rawPitchRad = atan2(hdy, abs(hdx).coerceAtLeast(14f))
+        val pitchRad = rawPitchRad.coerceIn(-0.48f, 0.48f) * facingSign
+        val cR = cos(pitchRad)
+        val sR = sin(pitchRad)
+
+        // Organic C-curve turn bend from live head-vs-tail vertical deflection (strictly bounded -> zero folds!)
+        val tailDy = ((ny[11] - ny[3]) - (ny[0] - ny[3]) * -1.4f).coerceIn(-unitLen * 0.65f, unitLen * 0.65f)
+        val turnBend = tailDy * 0.32f
+
+        // Baked Betta slot `idx` spans [ox..ox+512, 0..256]; fish occupies [ox+136 .. ox+396] (width = 260px, head at ox+340)
         val ox = idx * 512f
-        val bakedSeg = 7.92f
-        val halfHBase = 126f * atlasUnitScale
+        val uTail = (ox + 132f) / ATLAS_W
+        val uHead = (ox + 402f) / ATLAS_W
+        val vTop = 4f / ATLAS_H
+        val vBot = 252f / ATLAS_H
 
-        // Column 0: Nose cap ahead of nx[0] (maps to ox + 404)
-        val noseLead = 64f * atlasUnitScale * aq.perspScale(nz[0])
-        ribX[0] = nx[0] + tangX[0] * noseLead
-        ribY[0] = ny[0] + tangY[0] * noseLead
-        ribUpX[0] = upX[0]; ribUpY[0] = upY[0]
-        ribScale[0] = aq.perspScale(nz[0])
-        ribU[0] = (ox + 404f) / ATLAS_W
+        // 10 smooth columns from head tip (s=0) to flowing caudal veil tip (s=1)
+        val cols = 10
+        val totalLen = 270f * scale * yawForeshorten
+        val halfH = 124f * scale
+        val headOffset = 78f * scale * yawForeshorten // places nx[3] right on the Betta's torso center
 
-        // Columns 1..12: Exact 12 live articulated spine joints + gentle perpendicular traveling wave
-        for (i in 0 until n) {
-            val sc = aq.perspScale(nz[i])
-            val frac = if (i >= 2) (i - 1).toFloat() / (n - 2).toFloat() else 0f
-            val amp = unitLen * (0.042f + spdNorm * 0.14f) * frac * frac * sc
-            val wave = sin(swimPhase - i * 0.54f) * amp
-            ribX[i + 1] = nx[i] + upX[i] * wave * 0.40f
-            ribY[i + 1] = ny[i] + upY[i] * wave * 0.40f
-            ribUpX[i + 1] = upX[i]; ribUpY[i + 1] = upY[i]
-            ribScale[i + 1] = sc
-            ribU[i + 1] = (ox + 340f - i * bakedSeg) / ATLAS_W
+        ensureCapacity((cols - 1) * 6)
+        for (i in 0 until cols) {
+            val s = i.toFloat() / (cols - 1).toFloat() // 0 = nose, 1 = caudal veil tip
+            val lx = (headOffset - s * totalLen) * facingSign
+            // Traveling wet-silk S-wave increases smoothly from 0 at head to lush billow at caudal veil!
+            val flexEnv = s * s
+            val waveAmp = unitLen * (0.095f + spdNorm * 0.24f) * persp * flexEnv
+            val lyCenter = sin(swimPhase - s * 3.1f) * waveAmp + turnBend * flexEnv
+
+            val lyTop = lyCenter - halfH
+            val lyBot = lyCenter + halfH
+
+            val xT = cx + lx * cR - lyTop * sR
+            val yT = cy + lx * sR + lyTop * cR
+            val xB = cx + lx * cR - lyBot * sR
+            val yB = cy + lx * sR + lyBot * cR
+
+            ribX[i] = xT; ribY[i] = yT
+            ribUpX[i] = xB; ribUpY[i] = yB
+            ribU[i] = uHead + (uTail - uHead) * s
         }
 
-        // Columns 13..16: 4 flowing caudal-veil tail columns trailing smoothly behind nx[11]
-        val tailSc = aq.perspScale(nz[n - 1])
-        val stepPx = 42f * atlasUnitScale * tailSc
-        val tailBaseX = ribX[n]
-        val tailBaseY = ribY[n]
-        val tTx = tangX[n - 1]; val tTy = tangY[n - 1]
-        val tUx = upX[n - 1]; val tUy = upY[n - 1]
-        for (k in 1..4) {
-            val wave = sin(swimPhase - (n - 1 + k * 1.15f) * 0.54f) * (unitLen * (0.055f + spdNorm * 0.18f) * (0.65f + k * 0.22f) * tailSc)
-            val col = n + k
-            ribX[col] = tailBaseX - tTx * (stepPx * k) + tUx * wave
-            ribY[col] = tailBaseY - tTy * (stepPx * k) + tUy * wave
-            ribUpX[col] = tUx; ribUpY[col] = tUy
-            ribScale[col] = tailSc
-            ribU[col] = (ox + 340f - (n - 1) * bakedSeg - k * 42f).coerceAtLeast(ox + 2f) / ATLAS_W
+        for (i in 0 until cols - 1) {
+            val u0 = ribU[i]; val u1 = ribU[i + 1]
+            pushVert(ribX[i], ribY[i], u0, vTop, brightness, brightness, brightness, 1f, fog)
+            pushVert(ribUpX[i], ribUpY[i], u0, vBot, brightness, brightness, brightness, 1f, fog)
+            pushVert(ribX[i + 1], ribY[i + 1], u1, vTop, brightness, brightness, brightness, 1f, fog)
+            pushVert(ribX[i + 1], ribY[i + 1], u1, vTop, brightness, brightness, brightness, 1f, fog)
+            pushVert(ribUpX[i], ribUpY[i], u0, vBot, brightness, brightness, brightness, 1f, fog)
+            pushVert(ribUpX[i + 1], ribUpY[i + 1], u1, vBot, brightness, brightness, brightness, 1f, fog)
         }
-
-        val vTop = 2f / ATLAS_H
-        val vBot = 254f / ATLAS_H
-        emitRibbonStrip(17, halfHBase, vTop, vBot, brightness, brightness, brightness, 1f, fog)
     }
 
     private fun emitKuhliRibbon(aq: AquariumBiotopeEngine) {
@@ -483,30 +477,57 @@ internal class AquariumGlesRenderer {
         val sc = aq.perspScale(aq.gpuKuhliZ)
         val fog = aq.depthFog(aq.gpuKuhliZ)
         val refScale = aq.gpuTankW / 1100f
-        val halfH = 44f * refScale * sc
+        // Tight eel half-height matching baked Kuhli strip (+/-18px in atlas -> zero boxy overlap!)
+        val halfH = 19f * refScale * sc
         val n = AquariumBiotopeEngine.KUHLI_N
 
-        for (i in 0 until n) {
+        // Chaikin midpoint subdivision: 10 joints -> 19 silky smooth curved points (zero jagged kinks!)
+        val smoothCount = n * 2 - 1 // 19
+        ribX[0] = kx[0]; ribY[0] = ky[0]
+        for (i in 1 until n - 1) {
+            val prevX = kx[i - 1]; val prevY = ky[i - 1]
+            val curX = kx[i]; val curY = ky[i]
+            val nextX = kx[i + 1]; val nextY = ky[i + 1]
+            ribX[i * 2 - 1] = prevX * 0.25f + curX * 0.75f
+            ribY[i * 2 - 1] = prevY * 0.25f + curY * 0.75f
+            ribX[i * 2] = curX * 0.75f + nextX * 0.25f
+            ribY[i * 2] = curY * 0.75f + nextY * 0.25f
+        }
+        ribX[smoothCount - 2] = kx[n - 2] * 0.5f + kx[n - 1] * 0.5f
+        ribY[smoothCount - 2] = ky[n - 2] * 0.5f + ky[n - 1] * 0.5f
+        ribX[smoothCount - 1] = kx[n - 1]; ribY[smoothCount - 1] = ky[n - 1]
+
+        // Parallel-transport normal continuity so ribbon NEVER bowtie-twists on sharp bends!
+        var prevNx = 0f
+        var prevNy = -1f
+        for (i in 0 until smoothCount) {
             val pIdx = if (i == 0) 0 else i - 1
-            val nIdx = if (i == n - 1) n - 1 else i + 1
-            var dx = kx[pIdx] - kx[nIdx]
-            var dy = ky[pIdx] - ky[nIdx]
-            val len = hypot(dx, dy).coerceAtLeast(0.01f)
-            dx /= len; dy /= len
-            // Perpendicular normal
-            val nx = -dy; val ny = dx
-            ribX[i] = kx[i]
-            ribY[i] = ky[i]
+            val nIdx = if (i == smoothCount - 1) smoothCount - 1 else i + 1
+            var dx = ribX[pIdx] - ribX[nIdx]
+            var dy = ribY[pIdx] - ribY[nIdx]
+            val len = hypot(dx, dy)
+            var nx: Float
+            var ny: Float
+            if (len < 0.05f) {
+                nx = prevNx; ny = prevNy
+            } else {
+                dx /= len; dy /= len
+                nx = -dy; ny = dx
+                if (i > 0 && (nx * prevNx + ny * prevNy) < 0f) {
+                    nx = -nx; ny = -ny
+                }
+            }
+            prevNx = nx; prevNy = ny
             ribUpX[i] = nx
             ribUpY[i] = ny
             ribScale[i] = 1f
-            // Baked straight from x = 732 (head) down to x = 543 (tail) inside [512..768, 256..512]
-            ribU[i] = (740f - i * 22.8f).coerceIn(514f, 766f) / ATLAS_W
+            val s = i.toFloat() / (smoothCount - 1).toFloat()
+            ribU[i] = (744f - s * 214f).coerceIn(520f, 756f) / ATLAS_W
         }
-        // Center strip around y = 384 (+/- 44px in atlas)
-        val vTop = (384f - 44f) / ATLAS_H
-        val vBot = (384f + 44f) / ATLAS_H
-        emitRibbonStrip(n, halfH, vTop, vBot, 1f, 1f, 1f, 1f, fog)
+
+        val vTop = (384f - 20f) / ATLAS_H
+        val vBot = (384f + 20f) / ATLAS_H
+        emitRibbonStrip(smoothCount, halfH, vTop, vBot, 1f, 1f, 1f, 1f, fog)
     }
 
     private fun emitRibbonStrip(
@@ -645,7 +666,23 @@ internal class AquariumGlesRenderer {
         when (aq.gpuOtoPlaneKind(idx)) {
             0 -> pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg + 90f, false, U0_OTO_F, V0_ROW3, U1_OTO_F, V1_ROW3, 1f, 1f, 1f, 1f, fog)
             1 -> pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg + 90f, false, U0_OTO_B, V0_ROW3, U1_OTO_B, V1_ROW3, 1f, 1f, 1f, 1f, fog)
-            else -> emitWigglingFish(x, y, 252f * sc, cos(aq.gpuOtoAngleRad(idx)) >= 0f, 0f, aq.gpuOtoPhase(idx), 4.5f * sc, U0_OTO_S, V0_ROW1, U1_OTO_S, V1_ROW1, 1f, fog)
+            2 -> {
+                // LEFT_GLASS: vertical hugging left inner glass wall (belly facing left wall!)
+                val vertDeg = if (sin(aq.gpuOtoAngleRad(idx)) >= 0f) 90f else -90f
+                val insetX = (aq.gpuTankX + aq.gpuTankW * 0.020f).coerceAtLeast(x)
+                pushCenteredSprite(insetX, y, 252f * sc, 252f * sc, vertDeg, false, U0_OTO_S, V0_ROW1, U1_OTO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog, flipY = vertDeg < 0f)
+            }
+            3 -> {
+                // RIGHT_GLASS: vertical hugging right inner glass wall (belly facing right wall, never clipped!)
+                val vertDeg = if (sin(aq.gpuOtoAngleRad(idx)) >= 0f) 90f else -90f
+                val insetX = (aq.gpuTankX + aq.gpuTankW * 0.980f).coerceAtMost(x)
+                pushCenteredSprite(insetX, y, 252f * sc, 252f * sc, vertDeg, false, U0_OTO_S, V0_ROW1, U1_OTO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog, flipY = vertDeg >= 0f)
+            }
+            else -> {
+                // TRANSIT: smooth mid-water swimming along exact flight path!
+                val trDeg = aq.gpuOtoTransitAngleRad(idx) * (180f / PI.toFloat())
+                pushCenteredSprite(x, y, 252f * sc, 252f * sc, trDeg, false, U0_OTO_S, V0_ROW1, U1_OTO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog, flipY = !aq.gpuOtoTransitFacingRight(idx))
+            }
         }
     }
 
@@ -657,7 +694,14 @@ internal class AquariumGlesRenderer {
         when (aq.gpuPlecoPlaneKind()) {
             0 -> pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg + 90f, false, U0_PLECO_F, V0_ROW3, U1_PLECO_F, V1_ROW3, 1f, 1f, 1f, 1f, fog)
             1 -> pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg + 90f, false, U0_PLECO_B, V0_ROW3, U1_PLECO_B, V1_ROW3, 1f, 1f, 1f, 1f, fog)
-            else -> pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg, aq.gpuPlecoDir() < 0f, U0_PLECO_S, V0_ROW1, U1_PLECO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog)
+            2 -> {
+                // WOOD: flush on top of curved Spiderwood branch, aligned with branch tangent!
+                pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg, aq.gpuPlecoDir() < 0f, U0_PLECO_S, V0_ROW1, U1_PLECO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog)
+            }
+            else -> {
+                // TRANSIT: swimming along exact flight vector!
+                pushCenteredSprite(x, y, 252f * sc, 252f * sc, deg, false, U0_PLECO_S, V0_ROW1, U1_PLECO_S, V1_ROW1, 1f, 1f, 1f, 1f, fog, flipY = aq.gpuPlecoDir() < 0f)
+            }
         }
     }
 
@@ -820,20 +864,20 @@ internal class AquariumGlesRenderer {
         val waveH = aq.gpuWaveH
         val tankX = aq.gpuTankX; val tankW = aq.gpuTankW; val waterY = aq.gpuWaterY
         val simTime = aq.gpuSimTime
-        val tileW = 190f * refScale
-        val tileH = 190f * refScale
+        val tileW = 165f * refScale
+        val tileH = 148f * refScale
 
-        // 6 bobbing Frogbit/Salvinia pads with GPU-swayed hanging roots
+        // 6 bobbing Frogbit/Salvinia pads with delicate GPU-swayed hanging roots
         for (i in fracs.indices) {
             val f = fracs[i]
             val fx = tankX + f * tankW
             val wIdx = (f * (waveH.size - 1)).roundToInt().coerceIn(0, waveH.size - 1)
             val fy = waterY + waveH[wIdx]
-            val padScale = 0.85f + (i % 2) * 0.24f
+            val padScale = 0.85f + (i % 2) * 0.22f
             val wPx = tileW * padScale
             val hPx = tileH * padScale
-            // Anchor pad top at fy - (52/256)*hPx, sway trailing roots below!
-            val topY = fy - hPx * (52f / 256f)
+            // Anchor pad top right on meniscus (fcy=44 in 256px tile), sway trailing roots gently below!
+            val topY = fy - hPx * (44f / 256f)
             val sway = sin(simTime * 1.1f + i * 1.25f) * tankW * 0.014f
             val rows = 4
             ensureCapacity(rows * 6)
@@ -994,21 +1038,24 @@ internal class AquariumGlesRenderer {
         g: Float,
         b: Float,
         a: Float,
-        fog: Float
+        fog: Float,
+        flipY: Boolean = false
     ) {
         ensureCapacity(6)
         val hw = w * 0.5f
         val hh = h * 0.5f
         val uu0 = if (flipX) u1 else u0
         val uu1 = if (flipX) u0 else u1
+        val vv0 = if (flipY) v1 else v0
+        val vv1 = if (flipY) v0 else v1
 
         if (abs(rotDeg) < 0.05f) {
-            pushVert(cx - hw, cy - hh, uu0, v0, r, g, b, a, fog)
-            pushVert(cx - hw, cy + hh, uu0, v1, r, g, b, a, fog)
-            pushVert(cx + hw, cy - hh, uu1, v0, r, g, b, a, fog)
-            pushVert(cx + hw, cy - hh, uu1, v0, r, g, b, a, fog)
-            pushVert(cx - hw, cy + hh, uu0, v1, r, g, b, a, fog)
-            pushVert(cx + hw, cy + hh, uu1, v1, r, g, b, a, fog)
+            pushVert(cx - hw, cy - hh, uu0, vv0, r, g, b, a, fog)
+            pushVert(cx - hw, cy + hh, uu0, vv1, r, g, b, a, fog)
+            pushVert(cx + hw, cy - hh, uu1, vv0, r, g, b, a, fog)
+            pushVert(cx + hw, cy - hh, uu1, vv0, r, g, b, a, fog)
+            pushVert(cx - hw, cy + hh, uu0, vv1, r, g, b, a, fog)
+            pushVert(cx + hw, cy + hh, uu1, vv1, r, g, b, a, fog)
         } else {
             val rad = rotDeg * (PI.toFloat() / 180f)
             val cR = cos(rad)
@@ -1017,12 +1064,12 @@ internal class AquariumGlesRenderer {
             val x1 = cx - hw * cR - hh * sR; val y1 = cy - hw * sR + hh * cR
             val x2 = cx + hw * cR + hh * sR; val y2 = cy + hw * sR - hh * cR
             val x3 = cx + hw * cR - hh * sR; val y3 = cy + hw * sR + hh * cR
-            pushVert(x0, y0, uu0, v0, r, g, b, a, fog)
-            pushVert(x1, y1, uu0, v1, r, g, b, a, fog)
-            pushVert(x2, y2, uu1, v0, r, g, b, a, fog)
-            pushVert(x2, y2, uu1, v0, r, g, b, a, fog)
-            pushVert(x1, y1, uu0, v1, r, g, b, a, fog)
-            pushVert(x3, y3, uu1, v1, r, g, b, a, fog)
+            pushVert(x0, y0, uu0, vv0, r, g, b, a, fog)
+            pushVert(x1, y1, uu0, vv1, r, g, b, a, fog)
+            pushVert(x2, y2, uu1, vv0, r, g, b, a, fog)
+            pushVert(x2, y2, uu1, vv0, r, g, b, a, fog)
+            pushVert(x1, y1, uu0, vv1, r, g, b, a, fog)
+            pushVert(x3, y3, uu1, vv1, r, g, b, a, fog)
         }
     }
 

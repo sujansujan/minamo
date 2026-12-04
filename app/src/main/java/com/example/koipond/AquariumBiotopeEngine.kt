@@ -5621,18 +5621,40 @@ class AquariumBiotopeEngine {
     }
 
     internal fun bakeGpuBackdropBitmap(w: Int, h: Int, waterClarity: Float, isBatterySaver: Boolean): Bitmap {
-        val bmp = Bitmap.createBitmap(w.coerceAtLeast(240), h.coerceAtLeast(320), Bitmap.Config.ARGB_8888)
+        // Exact Mali power-of-two 1024x2048 dithered RGB_565 (4.0 MB GPU vs ~30 MB NPOT RGBA_8888 — crisp & zero banding!)
+        val texW = 1024
+        val texH = 2048
+        val bmp = Bitmap.createBitmap(texW, texH, Bitmap.Config.RGB_565)
         val c = Canvas(bmp)
-        drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
-        c.save()
-        c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
-        drawStaticWaterAndSeams(c)
-        drawStaticRaysAndShade(c, waterClarity, isBatterySaver)
-        drawBackgroundFlora(c, isBatterySaver)
-        drawStaticSubstrate(c)
-        drawAdaGlassHardware(c)
-        drawInteriorDepthVignette(c)
-        c.restore()
+        c.scale(texW.toFloat() / w.coerceAtLeast(240).toFloat(), texH.toFloat() / h.coerceAtLeast(320).toFloat())
+        val prevDitherFill = fillPaint.isDither
+        val prevDitherGrad = gradPaint.isDither
+        fillPaint.isDither = true
+        gradPaint.isDither = true
+        // Soften overhead beam slightly on pure-black AMOLED so there is no stark teal box behind top widgets
+        val savedBeamTop = aqPal.beamTop
+        val savedBeamBot = aqPal.beamBot
+        if (aqPal.isAmoled) {
+            aqPal.beamTop = withAlpha(savedBeamTop, ((savedBeamTop ushr 24) * 0.45f).toInt().coerceIn(8, 28))
+            aqPal.beamBot = withAlpha(savedBeamBot, 0)
+        }
+        try {
+            drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
+            c.save()
+            c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
+            drawStaticWaterAndSeams(c)
+            drawStaticRaysAndShade(c, waterClarity, isBatterySaver)
+            drawBackgroundFlora(c, isBatterySaver)
+            drawStaticSubstrate(c)
+            drawAdaGlassHardware(c)
+            drawInteriorDepthVignette(c)
+            c.restore()
+        } finally {
+            aqPal.beamTop = savedBeamTop
+            aqPal.beamBot = savedBeamBot
+            fillPaint.isDither = prevDitherFill
+            gradPaint.isDither = prevDitherGrad
+        }
         // Immediately free temporary bake-only radial bitmaps & gradients
         gradPaint.shader = null
         roomGrad = null; waterGrad = null; beamGrad = null; sandGrad = null
@@ -5644,10 +5666,14 @@ class AquariumBiotopeEngine {
 
     internal fun bakeGpuMidHardscapeBitmap(): Bitmap {
         val midTopY = tankY + tankH * 0.25f
-        val midH = (tankH * 0.75f).roundToInt().coerceAtLeast(64)
-        val midW = tankW.roundToInt().coerceAtLeast(64)
-        val bmp = Bitmap.createBitmap(midW, midH, Bitmap.Config.ARGB_8888)
+        val midH = (tankH * 0.75f).coerceAtLeast(64f)
+        val midW = tankW.coerceAtLeast(64f)
+        // Exact Mali power-of-two 1024x512 RGBA_8888 (2.0 MB GPU vs 8.0 MB NPOT!)
+        val texW = 1024
+        val texH = 512
+        val bmp = Bitmap.createBitmap(texW, texH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        c.scale(texW.toFloat() / midW, texH.toFloat() / midH)
         c.translate(-tankX, -midTopY)
         drawSculptedStone(c, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
         drawSculptedStone(c, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
@@ -5669,10 +5695,14 @@ class AquariumBiotopeEngine {
 
     internal fun bakeGpuForeBotanicalsBitmap(): Bitmap {
         val foreTopY = tankY + tankH * 0.76f
-        val foreH = (tankH * 0.24f).roundToInt().coerceAtLeast(32)
-        val foreW = tankW.roundToInt().coerceAtLeast(64)
-        val bmp = Bitmap.createBitmap(foreW, foreH, Bitmap.Config.ARGB_8888)
+        val foreH = (tankH * 0.24f).coerceAtLeast(32f)
+        val foreW = tankW.coerceAtLeast(64f)
+        // Exact Mali power-of-two 1024x256 RGBA_8888 (1.0 MB GPU vs 4.0 MB NPOT!)
+        val texW = 1024
+        val texH = 256
+        val bmp = Bitmap.createBitmap(texW, texH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        c.scale(texW.toFloat() / foreW, texH.toFloat() / foreH)
         c.translate(-tankX, -foreTopY)
         drawSculptedStone(c, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
         drawMossCushion(c, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
@@ -5728,18 +5758,19 @@ class AquariumBiotopeEngine {
                 c.restore()
             }
 
-            // Floating Frogbit/Salvinia pad + trailing delicate roots at [1536..1792, 0..256]
+            // Floating Frogbit/Salvinia pad + delicate wispy organic roots at [1536..1792, 0..256]
             c.save()
             c.clipRect(1538f, 2f, 1790f, 254f)
-            val fcx = 1664f; val fcy = 52f
-            val padRx = 42f; val padRy = 13f
-            strokePaint.color = 0x9084B494.toInt()
-            strokePaint.strokeWidth = 1.6f
-            for (r in -2..2) {
-                val rootLen = 135f + (if (r == 0) 42f else if (abs(r) == 1) 18f else -12f)
+            val fcx = 1664f; val fcy = 44f
+            val padRx = 48f; val padRy = 14f
+            strokePaint.color = 0x7284B494
+            strokePaint.strokeWidth = 1.35f
+            for (r in -1..1) {
+                val rootLen = 84f + (if (r == 0) 28f else 6f)
+                val curveX = r * 14f
                 detailPath.rewind()
-                detailPath.moveTo(fcx + r * padRx * 0.28f, fcy + padRy * 0.8f)
-                detailPath.quadTo(fcx + r * padRx * 0.42f, fcy + rootLen * 0.55f, fcx + r * padRx * 0.26f, fcy + rootLen)
+                detailPath.moveTo(fcx + r * padRx * 0.34f, fcy + padRy * 0.7f)
+                detailPath.quadTo(fcx + r * padRx * 0.48f + curveX * 0.6f, fcy + rootLen * 0.52f, fcx + r * padRx * 0.22f - curveX * 0.3f, fcy + rootLen)
                 c.drawPath(detailPath, strokePaint)
             }
             fillPaint.color = aqPal.plantFront
@@ -5750,7 +5781,7 @@ class AquariumBiotopeEngine {
             strokePaint.strokeWidth = 1.3f
             c.drawOval(fcx - padRx, fcy - padRy, fcx + padRx, fcy + padRy, strokePaint)
             fillPaint.color = 0xE8F6F2DF.toInt()
-            c.drawCircle(fcx + padRx * 0.14f, fcy - padRy * 0.55f, 5.2f, fillPaint)
+            c.drawCircle(fcx + padRx * 0.14f, fcy - padRy * 0.55f, 5.0f, fillPaint)
             fillPaint.color = 0xFFF2C94C.toInt()
             c.drawCircle(fcx + padRx * 0.14f, fcy - padRy * 0.55f, 2.2f, fillPaint)
             c.restore()
@@ -5816,19 +5847,25 @@ class AquariumBiotopeEngine {
                 savedKx.copyInto(kuhli.kx); savedKy.copyInto(kuhli.ky); kuhli.zDepth = savedKz
             }
 
-            // [768..1024, 256..512]: Otocinclus Side/Transit View
+            // [768..1024, 256..512]: Otocinclus dead-level 0-deg Side/Transit View
             c.save()
             c.clipRect(770f, 258f, 1022f, 510f)
             c.translate(896f - 550f, 384f - 550f)
-            val tmpOtoSide = OtoCleaner(SurfacePlane.TRANSIT, 0.5f, 0.5f, 0f, 0f, 0f, phase = 0f)
+            val tmpOtoSide = OtoCleaner(
+                SurfacePlane.TRANSIT, 0.5f, 0.5f, 0f, 0f, 0f,
+                startX = 0f, startY = 0.5f, endX = 1f, endY = 0.5f, phase = 0f
+            )
             drawOtocinclus(c, tmpOtoSide)
             c.restore()
 
-            // [1024..1280, 256..512]: Star Cleaner (Pleco / Hillstream Loach) Side/Wood + Row 3 Front/Back views
+            // [1024..1280, 256..512]: Star Cleaner (Pleco / Hillstream Loach) dead-level 0-deg Side/Wood + Row 3 Front/Back views
             val savedPlPlane = pleco.plane; val savedPlNx = pleco.normX; val savedPlNy = pleco.normY
             val savedPlZ = pleco.zDepth; val savedPlAng = pleco.angleRad; val savedPlPh = pleco.phase
+            val savedPlSx = pleco.startX; val savedPlSy = pleco.startY; val savedPlEx = pleco.endX; val savedPlEy = pleco.endY
             try {
                 pleco.normX = 0.5f; pleco.normY = 0.5f; pleco.zDepth = 0f; pleco.phase = 0f
+                // Strictly horizontal 0-deg facing right (startX=0 -> endX=1, startY == endY!)
+                pleco.startX = 0f; pleco.startY = 0.5f; pleco.endX = 1f; pleco.endY = 0.5f
                 pleco.plane = SurfacePlane.TRANSIT; pleco.angleRad = 0f
                 c.save(); c.clipRect(1026f, 258f, 1278f, 510f); c.translate(1152f - 550f, 384f - 550f)
                 drawBristlenosePleco(c); c.restore()
@@ -5843,6 +5880,7 @@ class AquariumBiotopeEngine {
             } finally {
                 pleco.plane = savedPlPlane; pleco.normX = savedPlNx; pleco.normY = savedPlNy
                 pleco.zDepth = savedPlZ; pleco.angleRad = savedPlAng; pleco.phase = savedPlPh
+                pleco.startX = savedPlSx; pleco.startY = savedPlSy; pleco.endX = savedPlEx; pleco.endY = savedPlEy
             }
 
             // [1280..1536, 256..512]: Panda Corydoras
@@ -5898,7 +5936,7 @@ class AquariumBiotopeEngine {
 
             c.save(); c.clipRect(1538f, 514f, 2046f, 766f)
             sandY = 760f
-            drawVallisneriaGroup(c, 1792f, 224f, 4, aqPal.plantFront, 0f, 1.85f, 0f)
+            drawVallisneriaGroup(c, 1792f, 224f, 4, aqPal.plantFront, 0f, 2.55f, 16f)
             sandY = 1100f
             c.restore()
 
@@ -5996,18 +6034,39 @@ class AquariumBiotopeEngine {
     internal fun gpuOtoPlaneKind(idx: Int): Int = when (otos[idx].plane) {
         SurfacePlane.FRONT_GLASS -> 0
         SurfacePlane.BACK_GLASS -> 1
-        else -> 2
+        SurfacePlane.LEFT_GLASS -> 2
+        SurfacePlane.RIGHT_GLASS -> 3
+        else -> 4 // TRANSIT
     }
-    internal fun gpuPlecoX(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainX(pleco.woodT) else tankX + pleco.normX * tankW
-    internal fun gpuPlecoY(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainY(pleco.woodT) - tankH * 0.015f else waterY + pleco.normY * (sandY - waterY).coerceAtLeast(60f)
+    internal fun gpuOtoTransitAngleRad(idx: Int): Float = atan2(otos[idx].endY - otos[idx].startY, otos[idx].endX - otos[idx].startX)
+    internal fun gpuOtoTransitFacingRight(idx: Int): Boolean = otos[idx].endX >= otos[idx].startX
+    internal fun gpuPlecoX(): Float = if (pleco.plane == SurfacePlane.WOOD) {
+        val ang = evalWoodMainAng(pleco.woodT)
+        val off = (tankW * 0.015f).coerceIn(8f, 20f)
+        evalWoodMainX(pleco.woodT) + sin(ang) * off
+    } else tankX + pleco.normX * tankW
+    internal fun gpuPlecoY(): Float = if (pleco.plane == SurfacePlane.WOOD) {
+        val ang = evalWoodMainAng(pleco.woodT)
+        val off = (tankW * 0.015f).coerceIn(8f, 20f)
+        evalWoodMainY(pleco.woodT) - cos(ang) * off
+    } else waterY + pleco.normY * (sandY - waterY).coerceAtLeast(60f)
     internal fun gpuPlecoZ(): Float = pleco.zDepth
-    internal fun gpuPlecoAngleRad(): Float = if (pleco.plane == SurfacePlane.WOOD) evalWoodMainAng(pleco.woodT) else pleco.angleRad
-    internal fun gpuPlecoDir(): Float = if (pleco.plane == SurfacePlane.WOOD) pleco.woodDir else 1f
+    internal fun gpuPlecoAngleRad(): Float = when (pleco.plane) {
+        SurfacePlane.WOOD -> evalWoodMainAng(pleco.woodT)
+        SurfacePlane.TRANSIT -> atan2(pleco.endY - pleco.startY, pleco.endX - pleco.startX)
+        else -> pleco.angleRad
+    }
+    internal fun gpuPlecoDir(): Float = when (pleco.plane) {
+        SurfacePlane.WOOD -> pleco.woodDir
+        SurfacePlane.TRANSIT -> if (pleco.endX >= pleco.startX) 1f else -1f
+        else -> 1f
+    }
     internal fun gpuPlecoPhase(): Float = pleco.phase
     internal fun gpuPlecoPlaneKind(): Int = when (pleco.plane) {
         SurfacePlane.FRONT_GLASS -> 0
         SurfacePlane.BACK_GLASS -> 1
-        else -> 2
+        SurfacePlane.WOOD -> 2
+        else -> 3 // TRANSIT
     }
     internal fun gpuCoryX(idx: Int): Float = tankX + corys[idx].normX * tankW
     internal fun gpuCoryY(idx: Int): Float = if (corys[idx].dashPhase > 0f) {
