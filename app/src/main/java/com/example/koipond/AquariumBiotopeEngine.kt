@@ -2648,9 +2648,14 @@ class AquariumBiotopeEngine {
     // ROOM, OVERHEAD LED LAMP & AMANO BIOTOPE LAYERS
     // =========================================================================
 
-    private fun drawRoomAndLamp(canvas: MinamoCanvas, enableBatteryIndicator: Boolean, isCharging: Boolean) {
-        val w = canvas.width.toFloat()
-        val h = canvas.height.toFloat()
+    private fun drawRoomAndLamp(
+        canvas: MinamoCanvas,
+        w: Float,
+        h: Float,
+        drawFixtureVector: Boolean,
+        enableBatteryIndicator: Boolean,
+        isCharging: Boolean
+    ) {
 
         if (aqPal.isAmoled) {
             fillPaint.color = 0xFF000000.toInt()
@@ -2707,16 +2712,6 @@ class AquariumBiotopeEngine {
         // Suspended Twin-Wire Architectural LED Bar + Volumetric Light Cone
         val lampX = (w - lampW) * 0.5f
         val lampThick = (tankH * 0.020f).coerceIn(7f, 14f)
-        strokePaint.color = if (aqPal.isAmoled) 0x555E7A86 else aqPal.contour
-        strokePaint.strokeWidth = (w * 0.0022f).coerceIn(1.1f, 2.2f)
-        canvas.drawLine(lampX + lampW * 0.11f, 0f, lampX + lampW * 0.11f, lampY, strokePaint)
-        canvas.drawLine(lampX + lampW * 0.89f, 0f, lampX + lampW * 0.89f, lampY, strokePaint)
-
-        // Small cable mounts on top of LED fixture
-        fillPaint.color = aqPal.lampBody
-        canvas.drawRect(lampX + lampW * 0.11f - 3f, lampY - 4f, lampX + lampW * 0.11f + 3f, lampY, fillPaint)
-        canvas.drawRect(lampX + lampW * 0.89f - 3f, lampY - 4f, lampX + lampW * 0.89f + 3f, lampY, fillPaint)
-
         val beamY0 = lampY + lampThick * 0.85f
         val beamY1 = tankY + tankH * 0.72f
         val beamSpan = (beamY1 - beamY0).coerceAtLeast(24f)
@@ -2744,6 +2739,29 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, fillPaint)
             }
         }
+
+        if (drawFixtureVector) {
+            drawLampFixtureVector(canvas, w, enableBatteryIndicator, isCharging)
+        }
+    }
+
+    private fun drawLampFixtureVector(
+        canvas: MinamoCanvas,
+        w: Float,
+        enableBatteryIndicator: Boolean,
+        isCharging: Boolean
+    ) {
+        val lampX = (w - lampW) * 0.5f
+        val lampThick = (tankH * 0.020f).coerceIn(7f, 14f)
+        strokePaint.color = if (aqPal.isAmoled) 0x555E7A86 else aqPal.contour
+        strokePaint.strokeWidth = (w * 0.0022f).coerceIn(1.1f, 2.2f)
+        canvas.drawLine(lampX + lampW * 0.11f, 0f, lampX + lampW * 0.11f, lampY, strokePaint)
+        canvas.drawLine(lampX + lampW * 0.89f, 0f, lampX + lampW * 0.89f, lampY, strokePaint)
+
+        // Small cable mounts on top of LED fixture
+        fillPaint.color = aqPal.lampBody
+        canvas.drawRect(lampX + lampW * 0.11f - 3f, lampY - 4f, lampX + lampW * 0.11f + 3f, lampY, fillPaint)
+        canvas.drawRect(lampX + lampW * 0.89f - 3f, lampY - 4f, lampX + lampW * 0.89f + 3f, lampY, fillPaint)
 
         fillPaint.color = aqPal.lampBody
         canvas.drawRoundRect(lampX, lampY, lampX + lampW, lampY + lampThick, 3f, 3f, fillPaint)
@@ -2786,7 +2804,14 @@ class AquariumBiotopeEngine {
                 aqPal.beamBot = withAlpha(savedBeamBot, 0)
             }
             try {
-                drawRoomAndLamp(bakeCanvas, enableBatteryIndicator = false, isCharging = false)
+                drawRoomAndLamp(
+                    bakeCanvas,
+                    w = wInt.toFloat(),
+                    h = hInt.toFloat(),
+                    drawFixtureVector = false,
+                    enableBatteryIndicator = false,
+                    isCharging = false
+                )
                 bakeCanvas.save()
                 bakeCanvas.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
                 drawStaticWaterAndSeams(bakeCanvas)
@@ -2841,11 +2866,8 @@ class AquariumBiotopeEngine {
                 canvas.drawPath(shapePath, fillPaint)
             }
         }
-        if (enableBatteryIndicator && isCharging) {
-            val pulse = 0.5f + 0.5f * sin(simTime * 2.6f)
-            fillPaint.color = (0x006CE8B8) or ((120 + (pulse * 125f).toInt()).coerceIn(90, 245) shl 24)
-            canvas.drawCircle(lampX + lampW - 14f, lampY + lampThick * 0.36f, (lampThick * 0.24f).coerceAtLeast(2.2f), fillPaint)
-        }
+        // Render twin cables + LED lamp bar at crisp native display resolution (24 verts, razor-sharp!)
+        drawLampFixtureVector(canvas, w, enableBatteryIndicator, isCharging)
     }
 
     private fun drawStaticWaterAndSeams(canvas: MinamoCanvas) {
