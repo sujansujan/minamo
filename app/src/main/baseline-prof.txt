@@ -1,0 +1,13 @@
+HSPLcom/example/koipond/Gles2dBatcher;->**(**)**
+HSPLcom/example/koipond/MinamoCanvas;->**(**)**
+HSPLcom/example/koipond/MinamoPath;->**(**)**
+HSPLcom/example/koipond/MinamoPaint;->**(**)**
+HSPLcom/example/koipond/MinamoGlesHost;->**(**)**
+HSPLcom/example/koipond/MinamoSimulation;->**(**)**
+HSPLcom/example/koipond/OceanSceneRenderer;->**(**)**
+HSPLcom/example/koipond/MarineCreatureRenderer;->**(**)**
+HSPLcom/example/koipond/AquariumBiotopeEngine;->**(**)**
+HSPLcom/example/koipond/MinamoWallpaperService;->**(**)**
+HSPLcom/example/koipond/MinamoWallpaperService$MinamoWallpaperEngine;->**(**)**
+HSPLcom/example/koipond/TimeOfDayPalette;->**(**)**
+HSPLcom/example/koipond/TiltParallaxSensor;->**(**)**

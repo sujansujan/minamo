@@ -1,8 +1,6 @@
 package com.example.koipond
 
-import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -55,18 +53,12 @@ enum class MarkingStyle {
  */
 class MarineCreatureRenderer {
 
-    private val bodyPath = Path()
-    private val finPath = Path()
-    private val accentPath = Path()
+    private val bodyPath = MinamoPath()
+    private val finPath = MinamoPath()
+    private val accentPath = MinamoPath()
 
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    private val fillPaint = MinamoPaint(Paint.Style.FILL)
+    private val strokePaint = MinamoPaint(Paint.Style.STROKE, Paint.Cap.ROUND, Paint.Join.ROUND)
     private val singleCharBuf = CharArray(1)
 
     // Pre-allocated spine contour scratch buffers (16 spine stations from nose s=0 to tail s=1)
@@ -82,8 +74,8 @@ class MarineCreatureRenderer {
     private val mandarinSwirlStations = intArrayOf(4, 7, 10)
 
     fun drawCreature(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         baseTextSizePx: Float,
         centerX: Float,
         centerY: Float,
@@ -147,7 +139,7 @@ class MarineCreatureRenderer {
         val dirSign = if (facingRight) 1f else -1f
 
         canvas.save()
-        if (waterSurfacePx > 0f && !allowAboveWater) {
+        if (waterSurfacePx > 0f && !allowAboveWater && (centerY - halfH * 2.2f) < waterSurfacePx) {
             canvas.clipRect(0f, waterSurfacePx, canvas.width.toFloat(), canvas.height.toFloat())
         }
         canvas.translate(centerX, centerY)
@@ -267,8 +259,8 @@ class MarineCreatureRenderer {
      * Local coordinate frame: nose is at +halfL (right), tail is at -halfL (left).
      */
     private fun drawSpinedSwimmer(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         plan: BodyPlan,
@@ -321,19 +313,13 @@ class MarineCreatureRenderer {
             writeProfileStation(i, plan, s, tailStart, halfH, x, y)
         }
 
-        // 2. Build organic closed body silhouette Path (smooth snout + tailored crescent/fan tail!)
+        // 2. Build crisp closed body silhouette Path (16 smooth stations -> ZERO redundant 116-pt quadTo blowup!)
         bodyPath.rewind()
         val last = spineCount - 1
         bodyPath.moveTo(spineX[0], spineY[0])
-        bodyPath.quadTo(spineX[0], upperY[1], (spineX[0] + upperX[1]) * 0.5f, upperY[1])
-        for (i in 2 until spineCount) {
-            val prevX = upperX[i - 1]
-            val prevY = upperY[i - 1]
-            val midX = (prevX + upperX[i]) * 0.5f
-            val midY = (prevY + upperY[i]) * 0.5f
-            bodyPath.quadTo(prevX, prevY, midX, midY)
+        for (i in 1 until spineCount) {
+            bodyPath.lineTo(upperX[i], upperY[i])
         }
-        bodyPath.lineTo(upperX[last], upperY[last])
 
         val hasTailNotch = plan != BodyPlan.EEL && plan != BodyPlan.PUFFER && plan != BodyPlan.REEF_OVAL && plan != BodyPlan.GOBY
         if (hasTailNotch) {
@@ -351,13 +337,9 @@ class MarineCreatureRenderer {
         }
 
         for (i in last - 1 downTo 1) {
-            val prevX = lowerX[i + 1]
-            val prevY = lowerY[i + 1]
-            val midX = (prevX + lowerX[i]) * 0.5f
-            val midY = (prevY + lowerY[i]) * 0.5f
-            bodyPath.quadTo(prevX, prevY, midX, midY)
+            bodyPath.lineTo(lowerX[i], lowerY[i])
         }
-        bodyPath.quadTo(spineX[0], lowerY[1], spineX[0], spineY[0])
+        bodyPath.lineTo(spineX[0], spineY[0])
         bodyPath.close()
 
         // 3. Draw Fins (Dorsal, Pectoral, Ventral, 3D Splayed Approach Pectorals, Sword, Lionfish, Goby Barbels)
@@ -366,9 +348,27 @@ class MarineCreatureRenderer {
             solidFinFill, outlineAlpha, animPhase, approachFactor, recedeFactor, isChomping
         )
 
-        // 4. Fill SOLID opaque water-tinted silhouette (100% clean depth occlusion!) + crisp outline
+        // 4. Fill SOLID opaque water-tinted silhouette (O(n) direct GPU ribbon strip -> ZERO ear-clipping!) + crisp outline
         fillPaint.color = solidBodyFill
-        canvas.drawPath(bodyPath, fillPaint)
+        if (canvas.isGlesBackend) {
+            if (hasTailNotch) {
+                val notchDepth = when (plan) {
+                    BodyPlan.PELAGIC_FAST, BodyPlan.SWORDFISH -> lengthPx * 0.11f
+                    BodyPlan.SHARK -> lengthPx * 0.095f
+                    else -> lengthPx * 0.055f
+                }
+                val nx = spineX[last] + notchDepth
+                val ny = spineY[last]
+                canvas.drawRibbonStrip(upperX, upperY, lowerX, lowerY, spineCount - 1, fillPaint)
+                canvas.drawTriangle(upperX[last - 1], upperY[last - 1], upperX[last], upperY[last], nx, ny, fillPaint)
+                canvas.drawTriangle(upperX[last - 1], upperY[last - 1], nx, ny, lowerX[last - 1], lowerY[last - 1], fillPaint)
+                canvas.drawTriangle(lowerX[last - 1], lowerY[last - 1], nx, ny, lowerX[last], lowerY[last], fillPaint)
+            } else {
+                canvas.drawRibbonStrip(upperX, upperY, lowerX, lowerY, spineCount, fillPaint)
+            }
+        } else {
+            canvas.drawPath(bodyPath, fillPaint)
+        }
         strokePaint.strokeWidth = (lengthPx * 0.015f).coerceIn(0.95f, 2.1f)
         strokePaint.color = (bodyColor and 0x00FFFFFF) or (outlineAlpha shl 24)
         canvas.drawPath(bodyPath, strokePaint)
@@ -524,7 +524,7 @@ class MarineCreatureRenderer {
     }
 
     private fun drawAppendageFins(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         plan: BodyPlan,
         lengthPx: Float,
         halfH: Float,
@@ -699,8 +699,8 @@ class MarineCreatureRenderer {
     }
 
     private fun drawSpeciesMarkings(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         marking: MarkingStyle,
         lengthPx: Float,
         halfH: Float,
@@ -782,8 +782,8 @@ class MarineCreatureRenderer {
      * - Pale counter-shaded belly + crisp monospace ASCII shimmer along the arched back
      */
     private fun drawDolphin(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -910,8 +910,8 @@ class MarineCreatureRenderer {
      * - Broad rounded oval pectoral paddle + horizontal crescent tail flukes
      */
     private fun drawOrca(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         rimColor: Int,
@@ -1013,21 +1013,23 @@ class MarineCreatureRenderer {
         }
 
         //    4b. Iconic Oval Eye Patch behind & above eye
-        accentPath.rewind()
         val epx = halfL * 0.56f
         val epy = -halfH * 0.18f
-        accentPath.addOval(
-            epx - lengthPx * 0.068f, epy - halfH * 0.20f,
-            epx + lengthPx * 0.068f, epy + halfH * 0.16f,
-            Path.Direction.CW
-        )
         if (isTrueBlackOled) {
             strokePaint.color = patchContourCol
             strokePaint.strokeWidth = lineW * 0.88f
-            canvas.drawPath(accentPath, strokePaint)
+            canvas.drawOval(
+                epx - lengthPx * 0.068f, epy - halfH * 0.20f,
+                epx + lengthPx * 0.068f, epy + halfH * 0.16f,
+                strokePaint
+            )
         } else {
             fillPaint.color = orcaPatchFill
-            canvas.drawPath(accentPath, fillPaint)
+            canvas.drawOval(
+                epx - lengthPx * 0.068f, epy - halfH * 0.20f,
+                epx + lengthPx * 0.068f, epy + halfH * 0.16f,
+                fillPaint
+            )
         }
 
         //    4c. Subtle Dorsal Saddle Patch behind Dorsal Fin
@@ -1076,8 +1078,8 @@ class MarineCreatureRenderer {
      * - Broad horizontal notched whale tail flukes pumping slowly up & down!
      */
     private fun drawHumpbackWhale(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1176,8 +1178,8 @@ class MarineCreatureRenderer {
      * Graceful Green Sea Turtle with domed mosaic carapace, extending head, and sweeping wing-like flippers!
      */
     private fun drawSeaTurtle(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1269,8 +1271,8 @@ class MarineCreatureRenderer {
      * Sweeping Spotted Eagle Ray / Giant Oceanic Manta with sinusoidal flying wings + undulating whip tail!
      */
     private fun drawRay(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1382,8 +1384,8 @@ class MarineCreatureRenderer {
      * Nocturnal Giant Squid: sleek torpedo mantle with lateral fins + 4 undulating tentacles.
      */
     private fun drawSquid(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1439,8 +1441,8 @@ class MarineCreatureRenderer {
      * Scurrying Reef Crab: domed oval carapace, 3 pairs of animated jointed legs, raised curved pincers & stalked eyes!
      */
     private fun drawCrab(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1536,8 +1538,8 @@ class MarineCreatureRenderer {
      * Delicate Cleaner Shrimp: graceful arched segmented carapace, fan tail, fluttering swimmerets & long sweeping antennae!
      */
     private fun drawShrimp(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1609,8 +1611,8 @@ class MarineCreatureRenderer {
      * Gliding Sea Conch: conical coiled spiral shell, soft gliding foot & swaying eye-stalk antennae!
      */
     private fun drawConch(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         lengthPx: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1670,8 +1672,8 @@ class MarineCreatureRenderer {
      * Bioluminescent Night Moon Jellyfish: pulsing dome bell + undulating ASCII tentacles.
      */
     private fun drawJellyfish(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         halfL: Float,
         halfH: Float,
         bodyColor: Int,
@@ -1724,7 +1726,7 @@ class MarineCreatureRenderer {
         drawChar(canvas, '°', bellRx * 0.12f, -bellRy * 0.45f, textPaint)
     }
 
-    private fun drawChar(canvas: Canvas, ch: Char, x: Float, y: Float, paint: Paint) {
+    private fun drawChar(canvas: MinamoCanvas, ch: Char, x: Float, y: Float, paint: MinamoPaint) {
         singleCharBuf[0] = ch
         canvas.drawText(singleCharBuf, 0, 1, x, y, paint)
     }

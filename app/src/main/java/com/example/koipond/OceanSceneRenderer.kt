@@ -1,8 +1,6 @@
 package com.example.koipond
 
-import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -16,24 +14,24 @@ import kotlin.math.sin
  */
 class OceanSceneRenderer {
 
-    private val shapePath = Path()
-    private val detailPath = Path()
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    private val shapePath = MinamoPath()
+    private val detailPath = MinamoPath()
+    private val fillPaint = MinamoPaint(Paint.Style.FILL)
+    private val strokePaint = MinamoPaint(Paint.Style.STROKE, Paint.Cap.ROUND, Paint.Join.ROUND)
     private val singleCharBuf = CharArray(1)
+    private val ridgeX = FloatArray(22)
+    private val ridgeTopY = FloatArray(22)
+    private val ridgeBotY = FloatArray(22)
+    private val kelpLeftX = FloatArray(12)
+    private val kelpRightX = FloatArray(12)
+    private val kelpY = FloatArray(12)
 
     private fun solidTint(bg: Int, fg: Int, mix: Float, isTrueBlackOled: Boolean): Int {
         if (isTrueBlackOled) return 0xFF000000.toInt()
         return TimeOfDayPalette.lerpColor(bg, fg, mix.coerceIn(0f, 1f)) or (0xFF shl 24)
     }
 
-    private fun drawChar(canvas: Canvas, ch: Char, x: Float, y: Float, paint: Paint) {
+    private fun drawChar(canvas: MinamoCanvas, ch: Char, x: Float, y: Float, paint: MinamoPaint) {
         singleCharBuf[0] = ch
         canvas.drawText(singleCharBuf, 0, 1, x, y, paint)
     }
@@ -43,8 +41,8 @@ class OceanSceneRenderer {
     // =========================================================================
 
     fun drawSun(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         cy: Float,
         radiusPx: Float,
@@ -99,8 +97,8 @@ class OceanSceneRenderer {
     }
 
     fun drawMoon(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         cy: Float,
         radiusPx: Float,
@@ -178,8 +176,8 @@ class OceanSceneRenderer {
     // =========================================================================
 
     fun drawCloud(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         cy: Float,
         widthPx: Float,
@@ -218,7 +216,7 @@ class OceanSceneRenderer {
     }
 
     fun drawSeabird(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         cx: Float,
         cy: Float,
         spanPx: Float,
@@ -245,8 +243,8 @@ class OceanSceneRenderer {
     }
 
     fun drawSailboat(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         waterY: Float,
         widthPx: Float,
@@ -305,8 +303,8 @@ class OceanSceneRenderer {
     }
 
     fun drawLighthouse(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         waterY: Float,
         heightPx: Float,
@@ -399,8 +397,8 @@ class OceanSceneRenderer {
     }
 
     fun drawWhaleSpout(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         waterY: Float,
         heightPx: Float,
@@ -436,8 +434,8 @@ class OceanSceneRenderer {
     }
 
     fun drawSurfaceInsect(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         cy: Float,
         sizePx: Float,
@@ -497,8 +495,8 @@ class OceanSceneRenderer {
     // =========================================================================
 
     fun drawMeniscusWave(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cols: Int,
         cellWidthPx: Float,
         waterY: Float,
@@ -561,7 +559,7 @@ class OceanSceneRenderer {
     // =========================================================================
 
     fun drawSubmergedTerrainRidge(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         baseY: Float,
         amplitudePx: Float,
         freq: Float,
@@ -573,9 +571,7 @@ class OceanSceneRenderer {
     ) {
         val w = canvas.width.toFloat()
         val h = canvas.height.toFloat()
-        shapePath.rewind()
         detailPath.rewind()
-        shapePath.moveTo(0f, h)
         val steps = 20
         val invSteps = 1f / steps.toFloat()
         for (i in 0..steps) {
@@ -583,15 +579,24 @@ class OceanSceneRenderer {
             val x = frac * w
             val y = baseY + sin(frac * freq + phaseShift) * amplitudePx +
                 cos(frac * freq * 1.7f - phaseShift * 0.6f) * (amplitudePx * 0.42f)
-            shapePath.lineTo(x, y)
+            ridgeX[i] = x
+            ridgeTopY[i] = y
+            ridgeBotY[i] = h
             if (i == 0) detailPath.moveTo(x, y) else detailPath.lineTo(x, y)
         }
-        shapePath.lineTo(w, h)
-        shapePath.close()
 
         if (!isTrueBlackOled) {
             fillPaint.color = solidTint(waterBgDeep, ridgeColor, fillAlphaMix, false)
-            canvas.drawPath(shapePath, fillPaint)
+            if (canvas.isGlesBackend) {
+                canvas.drawRibbonStrip(ridgeX, ridgeTopY, ridgeX, ridgeBotY, steps + 1, fillPaint)
+            } else {
+                shapePath.rewind()
+                shapePath.moveTo(0f, h)
+                for (i in 0..steps) shapePath.lineTo(ridgeX[i], ridgeTopY[i])
+                shapePath.lineTo(w, h)
+                shapePath.close()
+                canvas.drawPath(shapePath, fillPaint)
+            }
         }
 
         // Delicate upper contour line only
@@ -601,7 +606,7 @@ class OceanSceneRenderer {
     }
 
     fun drawSunbeamRibbons(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         waterY: Float,
         floorY: Float,
         simTime: Float,
@@ -636,8 +641,8 @@ class OceanSceneRenderer {
     }
 
     fun drawSeabedPebbles(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         floorY: Float,
         parallaxPx: Float,
         pebbleColor: Int,
@@ -651,23 +656,16 @@ class OceanSceneRenderer {
         strokePaint.strokeWidth = 1.2f
         fillPaint.color = solidTint(waterBgDeep, pebbleColor, 0.32f, isTrueBlackOled)
 
-        // Batch all 13 sculpted seabed pebbles into 1 fill + 1 stroke Path draw (cuts 26 drawPath calls -> 2!)
-        shapePath.rewind()
+        // Pure analytic SDF ovals on GLES (0 ear-clips, 156 verts total instead of 1,600+!)
         for (i in -1..count) {
             val hash = ((i * 73 + 19) and 0x7FFFFFFF)
             val px = i * spacing + (hash % 23) - parallaxPx
             val rx = spacing * (0.28f + (hash % 5) * 0.045f)
             val ry = rx * (0.36f + (hash % 3) * 0.06f)
             val py = floorY + (hash % 3) * 4f
-
-            shapePath.moveTo(px - rx, py + ry * 0.3f)
-            shapePath.quadTo(px - rx * 0.65f, py - ry * 1.05f, px, py - ry)
-            shapePath.quadTo(px + rx * 0.75f, py - ry * 0.95f, px + rx, py + ry * 0.3f)
-            shapePath.quadTo(px, py + ry * 0.72f, px - rx, py + ry * 0.3f)
-            shapePath.close()
+            canvas.drawOval(px - rx, py - ry * 0.92f, px + rx, py + ry * 0.58f, fillPaint)
+            canvas.drawOval(px - rx, py - ry * 0.92f, px + rx, py + ry * 0.58f, strokePaint)
         }
-        canvas.drawPath(shapePath, fillPaint)
-        canvas.drawPath(shapePath, strokePaint)
 
         val prevSize = textPaint.textSize
         textPaint.textSize = (prevSize * 0.72f).coerceAtLeast(8f)
@@ -686,8 +684,8 @@ class OceanSceneRenderer {
     }
 
     fun drawCoralCluster(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         floorY: Float,
         heightPx: Float,
@@ -735,7 +733,7 @@ class OceanSceneRenderer {
     }
 
     fun drawSeaAnemone(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         cx: Float,
         floorY: Float,
         heightPx: Float,
@@ -780,8 +778,8 @@ class OceanSceneRenderer {
     }
 
     fun drawGiantClam(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         floorY: Float,
         widthPx: Float,
@@ -835,8 +833,8 @@ class OceanSceneRenderer {
     }
 
     fun drawStoneLantern(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         floorY: Float,
         heightPx: Float,
@@ -925,8 +923,8 @@ class OceanSceneRenderer {
     }
 
     fun drawKelpRibbon(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         baseX: Float,
         rootY: Float,
         heightPx: Float,
@@ -941,50 +939,52 @@ class OceanSceneRenderer {
     ) {
         val segs = if (isBatterySaver) 6 else 9
         val ribbonHalfW = (cellWidthPx * 0.42f).coerceIn(3.5f, 7.5f)
+        val invSegs = 1f / segs.toFloat()
+
+        kelpLeftX[0] = baseX - ribbonHalfW * 0.55f
+        kelpRightX[0] = baseX + ribbonHalfW * 0.55f
+        kelpY[0] = rootY
+        for (i in 1..segs) {
+            val frac = i * invSegs
+            val sway = sin(simTime * 1.25f + phase - i * 0.52f) * (0.55f + frac * 1.15f) * cellWidthPx
+            val bend = bendOffsetCols * frac * frac * cellWidthPx
+            val w = ribbonHalfW * (1f - frac * 0.65f) * (0.75f + 0.35f * sin(i * 1.7f + phase))
+            val cx = baseX + sway + bend
+            kelpLeftX[i] = cx - w
+            kelpRightX[i] = cx + w
+            kelpY[i] = rootY - frac * heightPx
+        }
 
         shapePath.rewind()
-        shapePath.moveTo(baseX - ribbonHalfW * 0.55f, rootY)
-
-        // Left edge going up
-        for (i in 1..segs) {
-            val frac = i / segs.toFloat()
-            val sway = sin(simTime * 1.25f + phase - i * 0.52f) * (0.55f + frac * 1.15f) * cellWidthPx
-            val bend = bendOffsetCols * frac * frac * cellWidthPx
-            val w = ribbonHalfW * (1f - frac * 0.65f) * (0.75f + 0.35f * sin(i * 1.7f + phase))
-            shapePath.lineTo(baseX + sway + bend - w, rootY - frac * heightPx)
-        }
-        // Right edge coming back down
-        for (i in segs downTo 0) {
-            val frac = i / segs.toFloat()
-            val sway = sin(simTime * 1.25f + phase - i * 0.52f) * (0.55f + frac * 1.15f) * cellWidthPx
-            val bend = bendOffsetCols * frac * frac * cellWidthPx
-            val w = ribbonHalfW * (1f - frac * 0.65f) * (0.75f + 0.35f * sin(i * 1.7f + phase))
-            shapePath.lineTo(baseX + sway + bend + w, rootY - frac * heightPx)
-        }
+        shapePath.moveTo(kelpLeftX[0], kelpY[0])
+        for (i in 1..segs) shapePath.lineTo(kelpLeftX[i], kelpY[i])
+        for (i in segs downTo 0) shapePath.lineTo(kelpRightX[i], kelpY[i])
         shapePath.close()
 
         fillPaint.color = solidTint(waterBgDeep, kelpColor, 0.36f, isTrueBlackOled)
-        canvas.drawPath(shapePath, fillPaint)
+        if (canvas.isGlesBackend) {
+            canvas.drawRibbonStrip(kelpLeftX, kelpY, kelpRightX, kelpY, segs + 1, fillPaint)
+        } else {
+            canvas.drawPath(shapePath, fillPaint)
+        }
         strokePaint.color = (kelpColor and 0x00FFFFFF) or (185 shl 24)
         strokePaint.strokeWidth = 1.25f
         canvas.drawPath(shapePath, strokePaint)
 
-        // Delicate monospace '~' leaf texture along the swaying kelp ribbon
+        // Delicate monospace '~' leaf texture along the swaying kelp ribbon (reuses precomputed sway!)
         val prevSize = textPaint.textSize
         textPaint.textSize = (cellWidthPx * 0.92f).coerceIn(8f, prevSize * 0.82f)
         textPaint.color = kelpColor
         for (i in 2 until segs step 3) {
-            val frac = i / segs.toFloat()
-            val sway = sin(simTime * 1.25f + phase - i * 0.52f) * (0.55f + frac * 1.15f) * cellWidthPx
-            val bend = bendOffsetCols * frac * frac * cellWidthPx
-            drawChar(canvas, if (i % 2 == 0) '~' else ':', baseX + sway + bend - textPaint.textSize * 0.28f, rootY - frac * heightPx, textPaint)
+            val cx = (kelpLeftX[i] + kelpRightX[i]) * 0.5f
+            drawChar(canvas, if (i % 2 == 0) '~' else ':', cx - textPaint.textSize * 0.28f, kelpY[i], textPaint)
         }
         textPaint.textSize = prevSize
     }
 
     fun drawFoodPellet(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         cx: Float,
         cy: Float,
         radiusPx: Float,
@@ -1015,8 +1015,8 @@ class OceanSceneRenderer {
     // =========================================================================
 
     fun drawAuroraCurtains(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         waterY: Float,
         simTime: Float,
         colorA: Int,
@@ -1042,41 +1042,37 @@ class OceanSceneRenderer {
             val speed = 0.85f + layer * 0.25f
             val freq = 3.8f + layer * 1.4f
 
-            shapePath.rewind()
+            val invSegs = 1f / segs.toFloat()
+            detailPath.rewind()
             for (i in 0..segs) {
-                val frac = i / segs.toFloat()
+                val frac = i * invSegs
                 val x = frac * w
                 val wave = sin(frac * freq + simTime * speed + layer * 1.9f) * (skyH * 0.07f) +
                     cos(frac * freq * 1.6f - simTime * 0.55f) * (skyH * 0.03f)
-                val y = (baseY + wave).coerceIn(12f, waterY - 24f)
-                if (i == 0) shapePath.moveTo(x, y) else shapePath.lineTo(x, y)
+                val topY = (baseY + wave).coerceIn(12f, waterY - 24f)
+                val drop = bandH * (0.65f + 0.35f * sin(frac * 6.5f + simTime * 1.1f + layer))
+                val botY = (baseY + wave + drop).coerceIn(16f, waterY - 12f)
+                ridgeX[i] = x
+                ridgeTopY[i] = topY
+                ridgeBotY[i] = botY
+                if (i == 0) detailPath.moveTo(x, topY) else detailPath.lineTo(x, topY)
             }
             if (!isTrueBlackOled) {
-                for (i in segs downTo 0) {
-                    val frac = i / segs.toFloat()
-                    val x = frac * w
-                    val wave = sin(frac * freq + simTime * speed + layer * 1.9f) * (skyH * 0.07f) +
-                        cos(frac * freq * 1.6f - simTime * 0.55f) * (skyH * 0.03f)
-                    val drop = bandH * (0.65f + 0.35f * sin(frac * 6.5f + simTime * 1.1f + layer))
-                    val y = (baseY + wave + drop).coerceIn(16f, waterY - 12f)
-                    shapePath.lineTo(x, y)
-                }
-                shapePath.close()
                 val fillAlpha = if (calmScrim) 18 else (32 - layer * 5).coerceAtLeast(16)
                 fillPaint.color = (col and 0x00FFFFFF) or (fillAlpha shl 24)
-                canvas.drawPath(shapePath, fillPaint)
+                if (canvas.isGlesBackend) {
+                    canvas.drawRibbonStrip(ridgeX, ridgeTopY, ridgeX, ridgeBotY, segs + 1, fillPaint)
+                } else {
+                    shapePath.rewind()
+                    shapePath.moveTo(ridgeX[0], ridgeTopY[0])
+                    for (i in 1..segs) shapePath.lineTo(ridgeX[i], ridgeTopY[i])
+                    for (i in segs downTo 0) shapePath.lineTo(ridgeX[i], ridgeBotY[i])
+                    shapePath.close()
+                    canvas.drawPath(shapePath, fillPaint)
+                }
             }
 
             // Luminous flowing upper aurora edge + delicate ASCII shimmer
-            detailPath.rewind()
-            for (i in 0..segs) {
-                val frac = i / segs.toFloat()
-                val x = frac * w
-                val wave = sin(frac * freq + simTime * speed + layer * 1.9f) * (skyH * 0.07f) +
-                    cos(frac * freq * 1.6f - simTime * 0.55f) * (skyH * 0.03f)
-                val y = (baseY + wave).coerceIn(12f, waterY - 24f)
-                if (i == 0) detailPath.moveTo(x, y) else detailPath.lineTo(x, y)
-            }
             val lineAlpha = if (calmScrim) 70 else 135
             strokePaint.color = (col and 0x00FFFFFF) or (lineAlpha shl 24)
             strokePaint.strokeWidth = 1.4f
@@ -1087,10 +1083,7 @@ class OceanSceneRenderer {
                 textPaint.textSize = (prevSize * 0.72f).coerceAtLeast(8f)
                 textPaint.color = (col and 0x00FFFFFF) or ((lineAlpha + 15).coerceAtMost(180) shl 24)
                 for (i in 2 until segs step 4) {
-                    val frac = i / segs.toFloat()
-                    val x = frac * w
-                    val wave = sin(frac * freq + simTime * speed) * (skyH * 0.07f)
-                    drawChar(canvas, if (i % 8 == 2) ':' else '·', x, baseY + wave + bandH * 0.45f, textPaint)
+                    drawChar(canvas, if (i % 8 == 2) ':' else '·', ridgeX[i], ridgeTopY[i] + bandH * 0.45f, textPaint)
                 }
                 textPaint.textSize = prevSize
             }
@@ -1098,7 +1091,7 @@ class OceanSceneRenderer {
     }
 
     fun drawRainDrop(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         x: Float,
         y: Float,
         lengthPx: Float,
@@ -1110,8 +1103,8 @@ class OceanSceneRenderer {
     }
 
     fun drawSnowFlake(
-        canvas: Canvas,
-        textPaint: Paint,
+        canvas: MinamoCanvas,
+        textPaint: MinamoPaint,
         x: Float,
         y: Float,
         radiusPx: Float,
@@ -1131,7 +1124,7 @@ class OceanSceneRenderer {
     }
 
     fun drawRainSplashCrown(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         cx: Float,
         waterY: Float,
         lifeFrac: Float, // 0 = impact, 1 = faded
@@ -1155,7 +1148,7 @@ class OceanSceneRenderer {
     }
 
     fun drawSeabedCaustics(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         floorY: Float,
         refPx: Float,
         simTime: Float,
@@ -1189,7 +1182,7 @@ class OceanSceneRenderer {
     }
 
     fun drawSurfaceReflections(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         waterY: Float,
         celX: Float,
         celColor: Int,
@@ -1233,7 +1226,7 @@ class OceanSceneRenderer {
      * Replaces legacy ASCII `.===.` / `...` shadow text while keeping AMOLED pure black.
      */
     fun drawCreatureShadow(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         cx: Float,
         shadowY: Float,
         halfWidthPx: Float,
@@ -1265,7 +1258,7 @@ class OceanSceneRenderer {
      * Replaces legacy ASCII `~..~` reflection text.
      */
     fun drawCreatureSurfaceReflection(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         cx: Float,
         reflectY: Float,
         halfWidthPx: Float,

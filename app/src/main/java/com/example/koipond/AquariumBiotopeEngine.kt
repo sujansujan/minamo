@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -14,13 +13,14 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+
+private fun hypot(dx: Float, dy: Float): Float = sqrt(dx * dx + dy * dy)
 
 /**
  * Zero-Allocation Nature Aquarium × Southeast Asian Betta Biotope Engine (v2.12.0).
@@ -478,20 +478,18 @@ class AquariumBiotopeEngine {
             pellets.any { it.active }
 
     // Reusable Zero-Alloc Paints, Paths, Matrix & Scratch Buffers
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    private val fillPaint = MinamoPaint(Paint.Style.FILL)
+    private val strokePaint = MinamoPaint(Paint.Style.STROKE, Paint.Cap.ROUND, Paint.Join.ROUND)
     private val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderMatrix = Matrix()
     private val destRect = RectF()
-    private val shapePath = Path()
-    private val detailPath = Path()
-    private val veilPath = Path()
-    private val bodyPath = Path()
+    private val shapePath = MinamoPath()
+    private val detailPath = MinamoPath()
+    private val veilPath = MinamoPath()
+    private val bodyPath = MinamoPath()
+    private val bakeCanvas = MinamoCanvas()
+    private val swCanvasWrap = MinamoCanvas()
     private val rayStartsBuf = FloatArray(4)
     private val rayWidthsBuf = FloatArray(4)
     private val mossTFracs = floatArrayOf(0.22f, 0.42f, 0.64f)
@@ -536,7 +534,6 @@ class AquariumBiotopeEngine {
 
     private var isBakingAtlas = false
     private var morphVersion = 1
-    private var gpuQueueCount = 0
 
     // Parallax-Invariant Cached LinearGradients + Tiny 128x128 Pre-Baked Radial Bitmaps (64KB each, zero per-tilt allocs!)
     private val aqPal = AquariumPalette()
@@ -566,8 +563,6 @@ class AquariumBiotopeEngine {
     private var fullBackdropBitmap: Bitmap? = null
     private var staticMidHardscapeBitmap: Bitmap? = null
     private var staticForeBotanicalsBitmap: Bitmap? = null
-    private var staticTankInteriorBitmap: Bitmap? = null
-    private var cachedTankIntKey = 0
     private var liveParallaxX = 0f
 
     private fun computeStaticPalHash(): Int {
@@ -610,9 +605,6 @@ class AquariumBiotopeEngine {
             staticMidHardscapeBitmap = null
             staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
             staticForeBotanicalsBitmap = null
-            staticTankInteriorBitmap?.let { if (!it.isRecycled) it.recycle() }
-            staticTankInteriorBitmap = null
-            cachedTankIntKey = 0
         }
     }
 
@@ -643,9 +635,6 @@ class AquariumBiotopeEngine {
         staticMidHardscapeBitmap = null
         staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
         staticForeBotanicalsBitmap = null
-        staticTankInteriorBitmap?.let { if (!it.isRecycled) it.recycle() }
-        staticTankInteriorBitmap = null
-        cachedTankIntKey = 0
     }
 
     // Betta 3D Spine Scratch Buffers (Zero-Allocation!)
@@ -905,7 +894,7 @@ class AquariumBiotopeEngine {
     // =========================================================================
 
     fun updateAndRender(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         dt: Float,
         config: WallpaperConfig,
         snapshot: TimeOfDayPalette.TimeSnapshot,
@@ -2659,7 +2648,7 @@ class AquariumBiotopeEngine {
     // ROOM, OVERHEAD LED LAMP & AMANO BIOTOPE LAYERS
     // =========================================================================
 
-    private fun drawRoomAndLamp(canvas: Canvas, enableBatteryIndicator: Boolean, isCharging: Boolean) {
+    private fun drawRoomAndLamp(canvas: MinamoCanvas, enableBatteryIndicator: Boolean, isCharging: Boolean) {
         val w = canvas.width.toFloat()
         val h = canvas.height.toFloat()
 
@@ -2769,7 +2758,7 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawBakedBackdropAndDynamicLamp(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         wInt: Int,
         hInt: Int,
         waterClarity: Float,
@@ -2779,18 +2768,40 @@ class AquariumBiotopeEngine {
     ) {
         var bBmp = fullBackdropBitmap
         if (bBmp == null || bBmp.isRecycled) {
-            val bmp = Bitmap.createBitmap(wInt.coerceAtLeast(240), hInt.coerceAtLeast(320), Bitmap.Config.RGB_565)
+            // Exact Mali POT 512x1024 RGB_565 in GLES mode (1.0 MB GPU VRAM, 0.0 MB/s per-frame upload!)
+            val bakeW = if (canvas.isGlesBackend) 512 else wInt.coerceAtLeast(240).coerceAtMost(720)
+            val bakeH = if (canvas.isGlesBackend) 1024 else ((hInt.coerceAtLeast(320) * (bakeW.toFloat() / wInt.coerceAtLeast(240).toFloat())).roundToInt() and 1.inv()).coerceAtLeast(320)
+            val bmp = Bitmap.createBitmap(bakeW, bakeH, Bitmap.Config.RGB_565)
             val c = Canvas(bmp)
-            drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
-            c.save()
-            c.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
-            drawStaticWaterAndSeams(c)
-            drawStaticRaysAndShade(c, waterClarity, isBatterySaver)
-            drawBackgroundFlora(c, isBatterySaver)
-            drawStaticSubstrate(c)
-            drawAdaGlassHardware(c)
-            drawInteriorDepthVignette(c)
-            c.restore()
+            c.scale(bakeW.toFloat() / wInt.coerceAtLeast(240).toFloat(), bakeH.toFloat() / hInt.coerceAtLeast(320).toFloat())
+            bakeCanvas.bindCanvas(c)
+            val prevFillDither = fillPaint.isDither
+            val prevGradDither = gradPaint.isDither
+            fillPaint.isDither = true
+            gradPaint.isDither = true
+            val savedBeamTop = aqPal.beamTop
+            val savedBeamBot = aqPal.beamBot
+            if (aqPal.isAmoled) {
+                aqPal.beamTop = withAlpha(savedBeamTop, ((savedBeamTop ushr 24) * 0.42f).toInt().coerceIn(8, 24))
+                aqPal.beamBot = withAlpha(savedBeamBot, 0)
+            }
+            try {
+                drawRoomAndLamp(bakeCanvas, enableBatteryIndicator = false, isCharging = false)
+                bakeCanvas.save()
+                bakeCanvas.clipRect(tankX, tankY, tankX + tankW, tankY + tankH)
+                drawStaticWaterAndSeams(bakeCanvas)
+                drawStaticRaysAndShade(bakeCanvas, waterClarity, isBatterySaver)
+                drawBackgroundFlora(bakeCanvas, isBatterySaver)
+                drawStaticSubstrate(bakeCanvas)
+                drawAdaGlassHardware(bakeCanvas)
+                drawInteriorDepthVignette(bakeCanvas)
+                bakeCanvas.restore()
+            } finally {
+                aqPal.beamTop = savedBeamTop
+                aqPal.beamBot = savedBeamBot
+                fillPaint.isDither = prevFillDither
+                gradPaint.isDither = prevGradDither
+            }
             // Reclaim temporary bake-only radial bitmaps & gradients immediately (they live inside fullBackdropBitmap now!)
             gradPaint.shader = null
             roomGrad = null
@@ -2809,7 +2820,8 @@ class AquariumBiotopeEngine {
             fullBackdropBitmap = bmp
             bBmp = bmp
         }
-        canvas.drawBitmap(bBmp, 0f, 0f, null)
+        destRect.set(0f, 0f, wInt.toFloat(), hInt.toFloat())
+        canvas.drawBitmap(bBmp, null, destRect, bitmapPaint)
 
         val w = wInt.toFloat()
         val lampX = (w - lampW) * 0.5f
@@ -2836,7 +2848,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawStaticWaterAndSeams(canvas: Canvas) {
+    private fun drawStaticWaterAndSeams(canvas: MinamoCanvas) {
         val botY = tankY + tankH
         val waterSpan = (botY - waterY).coerceAtLeast(24f)
         if (waterGrad == null || abs(cachedWaterSpan - waterSpan) > 2f ||
@@ -2876,7 +2888,7 @@ class AquariumBiotopeEngine {
         canvas.drawLine(tankX + tankW - backInsetX, backTopY, tankX + tankW - backInsetX, backBotY, strokePaint)
     }
 
-    private fun drawStaticRaysAndShade(canvas: Canvas, waterClarity: Float, isBatterySaver: Boolean) {
+    private fun drawStaticRaysAndShade(canvas: MinamoCanvas, waterClarity: Float, isBatterySaver: Boolean) {
         // Dappled Underwater Sun/Moon Shafts baked into backdrop (zero per-frame 500k px alpha overdraw!)
         if (!aqPal.isAmoled && waterClarity > 0.42f) {
             val shaftAlpha = if (aqPal.isNight) 16 else if (aqPal.isDaylight) 30 else 24
@@ -2916,7 +2928,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawWaterMotesOnly(canvas: Canvas, isBatterySaver: Boolean) {
+    private fun drawWaterMotesOnly(canvas: MinamoCanvas, isBatterySaver: Boolean) {
 
         if (!isBatterySaver) {
             fillPaint.color = aqPal.moteColor
@@ -2932,7 +2944,7 @@ class AquariumBiotopeEngine {
      * Shows the shimmering water-surface underside plane between rear meniscus & front meniscus,
      * softly mirroring upper-swimming Bettas & floating pads!
      */
-    private fun drawUndersideMeniscusReflections(canvas: Canvas, activeBettaCount: Int) {
+    private fun drawUndersideMeniscusReflections(canvas: MinamoCanvas, activeBettaCount: Int) {
         if (aqPal.isAmoled) return
         val backInsetX = tankW * 0.052f
         val backWaterY = waterY - tankH * 0.017f
@@ -2966,7 +2978,7 @@ class AquariumBiotopeEngine {
      * Soft Sculpted Sand Drop-Shadows beneath every swimming Betta & Corydoras!
      * Offset subtly away from the overhead LED center and softening with elevation above the sand.
      */
-    private fun drawCreatureSandShadows(canvas: Canvas, activeBettaCount: Int, enableCleaners: Boolean) {
+    private fun drawCreatureSandShadows(canvas: MinamoCanvas, activeBettaCount: Int, enableCleaners: Boolean) {
         if (aqPal.isAmoled) return
         val centerX = tankX + tankW * 0.5f
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
@@ -3013,7 +3025,7 @@ class AquariumBiotopeEngine {
     }
 
     /** Subtle Radial Depth Vignette & Shadowed Spiderwood Arch Hollow (128x128 pre-baked bitmap: <0.2ms, zero tilt allocs!) */
-    private fun drawInteriorDepthVignette(canvas: Canvas) {
+    private fun drawInteriorDepthVignette(canvas: MinamoCanvas) {
         if (aqPal.isAmoled) return
         var vBmp = interiorVignetteBitmap
         if (vBmp == null || vBmp.isRecycled) {
@@ -3036,7 +3048,7 @@ class AquariumBiotopeEngine {
     }
 
     /** Minimalist Authentic ADA Nature Aquarium Hardware: Glass Lily-Pipe Outflow & Slim Thermometer! */
-    private fun drawAdaGlassHardware(canvas: Canvas) {
+    private fun drawAdaGlassHardware(canvas: MinamoCanvas) {
         // 1. Curved Glass Lily-Pipe Outflow over the upper-left rim (creates the gentle circular tank flow!)
         val pipeX = tankX + tankW * 0.048f
         val pipeDipY = waterY + tankH * 0.072f
@@ -3098,7 +3110,7 @@ class AquariumBiotopeEngine {
      * - Red-tipped Rotala rotundifolia stem forest on the high right aquasoil slope
      * - Tall distant Vallisneria ribbons framing the rear corners
      */
-    private fun drawBackgroundFlora(canvas: Canvas, isBatterySaver: Boolean) {
+    private fun drawBackgroundFlora(canvas: MinamoCanvas, isBatterySaver: Boolean) {
         val fog = depthFog(0.88f)
         val rotStemCol = TimeOfDayPalette.lerpColor(aqPal.rotalaStem, aqPal.fogColor, fog) or (0xFF shl 24)
         val rotTipCol = TimeOfDayPalette.lerpColor(aqPal.rotalaTip, aqPal.fogColor, fog * 0.7f) or (0xFF shl 24)
@@ -3155,7 +3167,7 @@ class AquariumBiotopeEngine {
      * - Dark nutrient aquasoil hill rising high on the right/back for optical depth
      * - Sweeping pale cosmetic river sand foreground path with stippled pebbles & dancing web caustics!
      */
-    private fun drawStaticSubstrate(c: Canvas) {
+    private fun drawStaticSubstrate(c: MinamoCanvas) {
         val botY = tankY + tankH
         // 1. Elevated Dark Aquasoil Back-Hill (sloping up toward back-right & back-left corners!)
         shapePath.rewind()
@@ -3203,7 +3215,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawSandCausticsOnly(canvas: Canvas, isBatterySaver: Boolean) {
+    private fun drawSandCausticsOnly(canvas: MinamoCanvas, isBatterySaver: Boolean) {
         // Shimmering Web-like Caustic Light Rings dancing on the pale sand!
         if (!isBatterySaver) {
             strokePaint.color = aqPal.caustic
@@ -3223,11 +3235,11 @@ class AquariumBiotopeEngine {
      * - Static Stones, 3-branch Spiderwood & Java Moss baked into 1 offscreen bitmap (zero per-frame paths!)
      * - Dynamic waving Java Fern & Anubias fronds drawn lightly on top + Glass Diffuser
      */
-    private fun drawMidgroundHardscape(canvas: Canvas, isBatterySaver: Boolean) {
+    private fun drawMidgroundHardscape(canvas: MinamoCanvas, isBatterySaver: Boolean) {
         val midTopY = tankY + tankH * 0.25f
         val midWorldH = (tankH * 0.75f).coerceAtLeast(64f)
         val midWorldW = tankW.coerceAtLeast(64f)
-        val bmpW = midWorldW.roundToInt().coerceIn(64, 800)
+        val bmpW = midWorldW.roundToInt().coerceIn(64, 512)
         val bmpH = (midWorldH * (bmpW.toFloat() / midWorldW)).roundToInt().coerceAtLeast(64)
 
         var mBmp = staticMidHardscapeBitmap
@@ -3237,34 +3249,35 @@ class AquariumBiotopeEngine {
             val c = Canvas(bmp)
             c.scale(bmpW.toFloat() / midWorldW, bmpH.toFloat() / midWorldH)
             c.translate(-tankX, -midTopY)
+            bakeCanvas.bindCanvas(c)
             // 1. Midground Stone Anchor Cluster supporting the Spiderwood Base (Golden-Ratio ~68% right!)
-            drawSculptedStone(c, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
-            drawSculptedStone(c, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
-            drawSculptedStone(c, tankX + tankW * 0.86f, sandY - tankH * 0.068f, tankW * 0.068f, tankH * 0.040f)
+            drawSculptedStone(bakeCanvas, tankX + tankW * 0.76f, sandY - tankH * 0.042f, tankW * 0.095f, tankH * 0.052f)
+            drawSculptedStone(bakeCanvas, tankX + tankW * 0.62f, sandY - tankH * 0.018f, tankW * 0.074f, tankH * 0.038f)
+            drawSculptedStone(bakeCanvas, tankX + tankW * 0.86f, sandY - tankH * 0.068f, tankW * 0.068f, tankH * 0.040f)
 
             // 2. Sculpted Multi-Branch Spiderwood Root Arch (forming a natural dark cave underneath!)
-            drawTaperedWoodCurve(c, 2, tankW * 0.016f, tankW * 0.005f, aqPal.woodDark)
-            drawTaperedWoodCurve(c, 0, tankW * 0.024f, tankW * 0.0055f, aqPal.woodMid)
-            drawTaperedWoodCurve(c, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
+            drawTaperedWoodCurve(bakeCanvas, 2, tankW * 0.016f, tankW * 0.005f, aqPal.woodDark)
+            drawTaperedWoodCurve(bakeCanvas, 0, tankW * 0.024f, tankW * 0.0055f, aqPal.woodMid)
+            drawTaperedWoodCurve(bakeCanvas, 1, tankW * 0.015f, tankW * 0.0040f, aqPal.woodRim)
 
             // Epiphytic Velvety Java Moss Cushions draped right along the upper curves of the spiderwood!
             for (mt in mossTFracs) {
                 val mx = evalWoodMainX(mt)
                 val my = evalWoodMainY(mt) - tankH * 0.014f
                 val mr = tankW * (0.024f + (1f - mt) * 0.012f)
-                drawMossCushion(c, mx, my, mr)
+                drawMossCushion(bakeCanvas, mx, my, mr)
             }
-            drawMossCushion(c, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
+            drawMossCushion(bakeCanvas, tankX + tankW * 0.84f, sandY - tankH * 0.088f, tankW * 0.040f)
 
             // Broad-Leaf Anubias Hammocks (stiff leathery leaves where Bettas lounge — baked into midground island!)
-            drawAnubiasCluster(c, tankX + tankW * 0.64f, sandY - tankH * 0.13f, tankW * 0.00205f)
-            drawAnubiasCluster(c, tankX + tankW * 0.45f, sandY - tankH * 0.10f, tankW * 0.00175f)
+            drawAnubiasCluster(bakeCanvas, tankX + tankW * 0.64f, sandY - tankH * 0.13f, tankW * 0.00205f)
+            drawAnubiasCluster(bakeCanvas, tankX + tankW * 0.45f, sandY - tankH * 0.10f, tankW * 0.00175f)
 
             staticMidHardscapeBitmap = bmp
             mBmp = bmp
         }
         destRect.set(tankX, midTopY, tankX + midWorldW, midTopY + midWorldH)
-        canvas.drawBitmap(mBmp, null, destRect, null)
+        canvas.drawBitmap(mBmp, null, destRect, bitmapPaint)
 
         // 3. Java Fern (Microsorum pteropus) wavy emerald lance fronds erupting from driftwood nexus!
         drawJavaFernCluster(canvas, tankX + tankW * 0.72f, sandY - tankH * 0.14f, tankH * 0.24f, isBatterySaver)
@@ -3276,11 +3289,11 @@ class AquariumBiotopeEngine {
      * - Static stone, Marimo moss, Catappa leaves & Alder cones baked into 1 compact strip bitmap!
      * - Swaying Cryptocoryne rosettes & Dwarf Hairgrass tufts drawn lightly on top.
      */
-    private fun drawForegroundBotanicals(canvas: Canvas) {
+    private fun drawForegroundBotanicals(canvas: MinamoCanvas) {
         val foreTopY = tankY + tankH * 0.76f
         val foreWorldH = (tankH * 0.24f).coerceAtLeast(32f)
         val foreWorldW = tankW.coerceAtLeast(64f)
-        val bmpW = foreWorldW.roundToInt().coerceIn(64, 800)
+        val bmpW = foreWorldW.roundToInt().coerceIn(64, 512)
         val bmpH = (foreWorldH * (bmpW.toFloat() / foreWorldW)).roundToInt().coerceAtLeast(32)
 
         var fBmp = staticForeBotanicalsBitmap
@@ -3290,19 +3303,20 @@ class AquariumBiotopeEngine {
             val c = Canvas(bmp)
             c.scale(bmpW.toFloat() / foreWorldW, bmpH.toFloat() / foreWorldH)
             c.translate(-tankX, -foreTopY)
+            bakeCanvas.bindCanvas(c)
             // Foreground left accent river stone + velvety Marimo moss cushion
-            drawSculptedStone(c, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
-            drawMossCushion(c, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
+            drawSculptedStone(bakeCanvas, tankX + tankW * 0.22f, sandY - tankH * 0.004f, tankW * 0.068f, tankH * 0.032f)
+            drawMossCushion(bakeCanvas, tankX + tankW * 0.24f, sandY - tankH * 0.028f, tankW * 0.032f)
             // Fallen Indian Almond (Catappa) leaves + tiny dark Alder Cones on the sand
-            drawCatappaLeaf(c, tankX + tankW * 0.38f, sandY + tankH * 0.024f, 9f)
-            drawCatappaLeaf(c, tankX + tankW * 0.64f, sandY + tankH * 0.032f, -12f)
-            drawAlderCone(c, tankX + tankW * 0.46f, sandY + tankH * 0.030f)
-            drawAlderCone(c, tankX + tankW * 0.29f, sandY + tankH * 0.028f)
+            drawCatappaLeaf(bakeCanvas, tankX + tankW * 0.38f, sandY + tankH * 0.024f, 9f)
+            drawCatappaLeaf(bakeCanvas, tankX + tankW * 0.64f, sandY + tankH * 0.032f, -12f)
+            drawAlderCone(bakeCanvas, tankX + tankW * 0.46f, sandY + tankH * 0.030f)
+            drawAlderCone(bakeCanvas, tankX + tankW * 0.29f, sandY + tankH * 0.028f)
             staticForeBotanicalsBitmap = bmp
             fBmp = bmp
         }
         destRect.set(tankX, foreTopY, tankX + foreWorldW, foreTopY + foreWorldH)
-        canvas.drawBitmap(fBmp, null, destRect, null)
+        canvas.drawBitmap(fBmp, null, destRect, bitmapPaint)
 
         // Bronze/Olive Cryptocoryne wendtii rosettes (native Southeast Asian Betta biotope flora!)
         drawCryptocoryneRosette(canvas, tankX + tankW * 0.30f, sandY + tankH * 0.004f, tankW * 0.0018f)
@@ -3315,13 +3329,13 @@ class AquariumBiotopeEngine {
     }
 
     /** Foreground Framing Plants (z = 0.11 — IN FRONT of hiding & midground Bettas, physically swaying when fish pass!) */
-    private fun drawForegroundFramingPlants(canvas: Canvas) {
+    private fun drawForegroundFramingPlants(canvas: MinamoCanvas) {
         drawVallisneriaGroup(canvas, tankX + tankW * 0.068f, tankH * 0.50f, 4, aqPal.plantFront, 1.0f, 1.0f, leftPlantBend * tankW * 0.045f)
         drawVallisneriaGroup(canvas, tankX + tankW * 0.932f, tankH * 0.47f, 4, aqPal.plantFront, 0.94f, 1.0f, rightPlantBend * tankW * 0.045f)
     }
 
     private fun drawVallisneriaGroup(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         xBase: Float,
         heightPx: Float,
         blades: Int,
@@ -3352,7 +3366,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawJavaFernCluster(canvas: Canvas, cx: Float, cy: Float, maxLen: Float, isBatterySaver: Boolean) {
+    private fun drawJavaFernCluster(canvas: MinamoCanvas, cx: Float, cy: Float, maxLen: Float, isBatterySaver: Boolean) {
         val count = if (isBatterySaver) 3 else fernAngles.size
         for (i in 0 until count) {
             val len = maxLen * (0.76f + (if (i == 2) 0.24f else (i % 2) * 0.14f))
@@ -3377,7 +3391,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawAnubiasCluster(canvas: Canvas, cx: Float, cy: Float, scale: Float) {
+    private fun drawAnubiasCluster(canvas: MinamoCanvas, cx: Float, cy: Float, scale: Float) {
         for (i in anubiasOffX.indices) {
             val sway = sin(simTime * 0.9f + i * 1.1f) * 1.6f
             canvas.save()
@@ -3399,7 +3413,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawCryptocoryneRosette(canvas: Canvas, cx: Float, cy: Float, scale: Float) {
+    private fun drawCryptocoryneRosette(canvas: MinamoCanvas, cx: Float, cy: Float, scale: Float) {
         for (i in cryptAngles.indices) {
             val sway = sin(simTime * 0.85f + i) * 1.8f
             canvas.save()
@@ -3421,7 +3435,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawHairgrassTuft(canvas: Canvas, cx: Float, cy: Float, heightPx: Float) {
+    private fun drawHairgrassTuft(canvas: MinamoCanvas, cx: Float, cy: Float, heightPx: Float) {
         strokePaint.color = aqPal.mossHi
         strokePaint.strokeWidth = (tankW * 0.0024f).coerceIn(0.9f, 1.8f)
         detailPath.rewind()
@@ -3435,7 +3449,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(detailPath, strokePaint)
     }
 
-    private fun drawSculptedStone(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float) {
+    private fun drawSculptedStone(canvas: MinamoCanvas, cx: Float, cy: Float, rx: Float, ry: Float) {
         // Subtle ambient occlusion contact shadow on sand
         if (!aqPal.isAmoled) {
             fillPaint.color = 0x36000000
@@ -3472,7 +3486,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
     }
 
-    private fun drawTaperedWoodCurve(canvas: Canvas, curveId: Int, rStart: Float, rEnd: Float, fillCol: Int) {
+    private fun drawTaperedWoodCurve(canvas: MinamoCanvas, curveId: Int, rStart: Float, rEnd: Float, fillCol: Int) {
         for (i in 0..woodSteps) {
             val t = i.toFloat() / woodSteps.toFloat()
             val px = when (curveId) { 0 -> evalWoodMainX(t); 1 -> evalWoodUpperX(t); else -> evalWoodRootX(t) }
@@ -3521,7 +3535,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
     }
 
-    private fun drawMossCushion(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+    private fun drawMossCushion(canvas: MinamoCanvas, cx: Float, cy: Float, r: Float) {
         fillPaint.color = aqPal.moss
         canvas.drawOval(cx - r * 1.15f, cy - r * 0.72f, cx + r * 1.15f, cy + r * 0.72f, fillPaint)
         fillPaint.color = aqPal.mossHi
@@ -3538,7 +3552,7 @@ class AquariumBiotopeEngine {
         canvas.drawOval(cx - r * 1.15f, cy - r * 0.72f, cx + r * 1.15f, cy + r * 0.72f, strokePaint)
     }
 
-    private fun drawCatappaLeaf(canvas: Canvas, cx: Float, cy: Float, deg: Float) {
+    private fun drawCatappaLeaf(canvas: MinamoCanvas, cx: Float, cy: Float, deg: Float) {
         val rx = tankW * 0.048f
         val ry = rx * 0.44f
         canvas.save()
@@ -3564,7 +3578,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawAlderCone(canvas: Canvas, cx: Float, cy: Float) {
+    private fun drawAlderCone(canvas: MinamoCanvas, cx: Float, cy: Float) {
         val r = (tankW * 0.0085f).coerceIn(2.6f, 6.2f)
         fillPaint.color = aqPal.woodDark
         canvas.drawOval(cx - r * 1.25f, cy - r * 0.85f, cx + r * 1.25f, cy + r * 0.85f, fillPaint)
@@ -3578,7 +3592,7 @@ class AquariumBiotopeEngine {
     // 4 GENUINELY DISTINCT BETTA VARIETY RENDERERS (3D Articulated Spines!)
     // =========================================================================
 
-    private fun drawArticulatedBetta(canvas: Canvas, b: BettaFish, isBatterySaver: Boolean) {
+    private fun drawArticulatedBetta(canvas: MinamoCanvas, b: BettaFish, isBatterySaver: Boolean) {
         val avgZ = b.nz[2]
         val fogAmt = depthFog(avgZ)
         val unitLen = (tankW * 0.074f).coerceIn(24f, 76f)
@@ -3914,7 +3928,7 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawVarietyEdgeFin(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         startI: Int,
         endI: Int,
         isUpper: Boolean,
@@ -3978,7 +3992,7 @@ class AquariumBiotopeEngine {
     }
 
     private fun drawVarietyCaudalTail(
-        canvas: Canvas,
+        canvas: MinamoCanvas,
         b: BettaFish,
         unitLen: Float,
         billow: Float,
@@ -4189,7 +4203,7 @@ class AquariumBiotopeEngine {
      * - CARDINAL_TETRA: Iridescent electric-cyan neon dorsal stripe + blazing ruby lower band
      * - CELESTIAL_PEARL_DANIO ("Galaxy Rasbora"): Sapphire-slate body with pearlescent gold stars & crimson striped fins!
      */
-    private fun drawHarlequinRasbora(canvas: Canvas, r: HarlequinRasbora) {
+    private fun drawHarlequinRasbora(canvas: MinamoCanvas, r: HarlequinRasbora) {
         val sc = (tankW * 0.0022f).coerceIn(0.75f, 2.25f) * perspScale(r.z)
         val fog = depthFog(r.z)
         val sunBoost = if (isInLightShaft(r.x)) (if (aqPal.isNight) 0.14f else 0.28f) else 0f
@@ -4453,7 +4467,7 @@ class AquariumBiotopeEngine {
      * - GLASS_CATFISH: Translucent crystalline body, internal spine & ribs, rippling ventral ribbon fin, twin whiskers
      * - HONEY_GOURAMI: Warm golden-apricot labyrinth fish with turquoise dorsal sheen & graceful twin feeler-threads!
      */
-    private fun drawGlassCatfish(canvas: Canvas, g: GlassCatfish) {
+    private fun drawGlassCatfish(canvas: MinamoCanvas, g: GlassCatfish) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val gx = tankX + g.normX * tankW
         val gy = waterY + g.normY * waterSpan
@@ -4628,7 +4642,7 @@ class AquariumBiotopeEngine {
      * Banded Kuhli Loach (Pangio kuhlii):
      * 10-joint articulated undulating serpentine body with warm golden-amber skin & 7 chocolate zebra bands!
      */
-    private fun drawKuhliLoach(canvas: Canvas) {
+    private fun drawKuhliLoach(canvas: MinamoCanvas) {
         val fog = depthFog(kuhli.zDepth)
         val goldCol = TimeOfDayPalette.lerpColor(0xFFE6AD5E.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
         val bandCol = TimeOfDayPalette.lerpColor(0xFF3E261A.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
@@ -4700,7 +4714,7 @@ class AquariumBiotopeEngine {
     // ANATOMICALLY DETAILED 3D CLEANERS & CRITTERS (FRONT GLASS / BACK GLASS / 3D DEPTH!)
     // =========================================================================
 
-    private fun drawOtocinclus(canvas: Canvas, o: OtoCleaner) {
+    private fun drawOtocinclus(canvas: MinamoCanvas, o: OtoCleaner) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val ox = tankX + o.normX * tankW
         val oy = waterY + o.normY * waterSpan
@@ -4854,7 +4868,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawBristlenosePleco(canvas: Canvas) {
+    private fun drawBristlenosePleco(canvas: MinamoCanvas) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val px: Float
         val py: Float
@@ -5054,7 +5068,7 @@ class AquariumBiotopeEngine {
      * Miniature freshwater stingray with golden-ochre honeycomb/tiger reticulations!
      * Clings flat to front glass (ventral butterfly disc!), back glass (dorsal patterned disc), or driftwood!
      */
-    private fun drawHillstreamButterflyLoach(canvas: Canvas, px: Float, py: Float, sc: Float, fog: Float) {
+    private fun drawHillstreamButterflyLoach(canvas: MinamoCanvas, px: Float, py: Float, sc: Float, fog: Float) {
         val goldDisc = TimeOfDayPalette.lerpColor(0xFFD8AE5A.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
         val honeyDark = TimeOfDayPalette.lerpColor(0xFF42301C.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
         val ivoryBelly = TimeOfDayPalette.lerpColor(0xFFF2E8D2.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
@@ -5183,7 +5197,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawCorydoras(canvas: Canvas, c: CoryCatfish) {
+    private fun drawCorydoras(canvas: MinamoCanvas, c: CoryCatfish) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val cx = tankX + c.normX * tankW
         val cy = if (c.dashPhase > 0f) {
@@ -5267,7 +5281,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawCherryShrimp(canvas: Canvas, s: CherryShrimp) {
+    private fun drawCherryShrimp(canvas: MinamoCanvas, s: CherryShrimp) {
         val sx: Float
         val sy: Float
         val angDeg: Float
@@ -5379,7 +5393,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawMysterySnail(canvas: Canvas) {
+    private fun drawMysterySnail(canvas: MinamoCanvas) {
         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
         val sx = tankX + snail.normX * tankW
         val sy = if (snail.plane == SurfacePlane.FRONT_GLASS || snail.plane == SurfacePlane.BACK_GLASS) {
@@ -5460,7 +5474,7 @@ class AquariumBiotopeEngine {
         canvas.restore()
     }
 
-    private fun drawSandPuffs(canvas: Canvas) {
+    private fun drawSandPuffs(canvas: MinamoCanvas) {
         for (sp in sandPuffs) {
             if (!sp.active) continue
             val life = 1f - (sp.age / sp.maxAge).coerceIn(0f, 1f)
@@ -5473,7 +5487,7 @@ class AquariumBiotopeEngine {
     // FLOATING CANOPY, BUBBLE NEST, BUBBLES, GLASS FRAME & RARE CAT
     // =========================================================================
 
-    private fun drawFloatingCanopyAndBubbleNest(canvas: Canvas) {
+    private fun drawFloatingCanopyAndBubbleNest(canvas: MinamoCanvas) {
         val padRx = tankW * 0.025f
         val padRy = padRx * 0.28f
 
@@ -5530,7 +5544,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawBubblesAndPellets(canvas: Canvas) {
+    private fun drawBubblesAndPellets(canvas: MinamoCanvas) {
         strokePaint.color = aqPal.bubbleColor
         strokePaint.strokeWidth = 1.0f
         for (b in bubbles) {
@@ -5553,7 +5567,7 @@ class AquariumBiotopeEngine {
         }
     }
 
-    private fun drawMeniscusHighlight(canvas: Canvas) {
+    private fun drawMeniscusHighlight(canvas: MinamoCanvas) {
         shapePath.rewind()
         for (i in 0 until waveN) {
             val wx = tankX + (i.toFloat() / (waveN - 1).toFloat()) * tankW
@@ -5565,7 +5579,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(shapePath, strokePaint)
     }
 
-    private fun drawGlassFrame(canvas: Canvas) {
+    private fun drawGlassFrame(canvas: MinamoCanvas) {
         val wallThick = (tankW * 0.014f).coerceIn(4f, 10f)
         fillPaint.color = aqPal.glassTint
         canvas.drawRect(tankX, tankY, tankX + wallThick, tankY + tankH, fillPaint)
@@ -5589,7 +5603,7 @@ class AquariumBiotopeEngine {
         canvas.drawRect(tankX, tankY, tankX + tankW, tankY + tankH, strokePaint)
     }
 
-    private fun drawCatBehindGlass(canvas: Canvas) {
+    private fun drawCatBehindGlass(canvas: MinamoCanvas) {
         if (catRise <= 0.01f) return
         val easeRise = easeInOutCubic(catRise)
         val rimX = if (catSide > 0f) tankX + tankW * 0.76f else tankX + tankW * 0.24f
@@ -5668,7 +5682,7 @@ class AquariumBiotopeEngine {
     }
 
     /** Short, cute gently-curled tail tip peeking beside the lower corner while the cat watches! */
-    private fun drawCatTailPeek(canvas: Canvas) {
+    private fun drawCatTailPeek(canvas: MinamoCanvas) {
         if (catRise < 0.32f) return
         val easeRise = easeInOutCubic(((catRise - 0.32f) / 0.68f).coerceIn(0f, 1f))
         val edgeX = if (catSide > 0f) tankX + tankW else tankX
@@ -5691,7 +5705,7 @@ class AquariumBiotopeEngine {
         canvas.drawPath(detailPath, strokePaint)
     }
 
-    private fun drawCatPawOverlay(canvas: Canvas) {
+    private fun drawCatPawOverlay(canvas: MinamoCanvas) {
         if (catRise < 0.45f) return
         val rimX = if (catSide > 0f) tankX + tankW * 0.76f else tankX + tankW * 0.24f
         val catUnit = (tankW * 0.072f).coerceIn(22f, 68f)
@@ -5789,241 +5803,6 @@ class AquariumBiotopeEngine {
         while (r < -pi) r += twoPi
         return r
     }
-
-    // =========================================================================
-    // OPENGL ES 2.0 GPU BRIDGE (Native Resolution Baking + Zero-Alloc State)
-    // =========================================================================
-
-    internal fun stepSimulationForGpu(
-        w: Float,
-        h: Float,
-        dt: Float,
-        config: WallpaperConfig,
-        snapshot: TimeOfDayPalette.TimeSnapshot,
-        parallaxX: Float,
-        parallaxY: Float,
-        isBatterySaver: Boolean,
-        isWallpaperMode: Boolean
-    ) {
-        val clampedDt = dt.coerceIn(0.001f, 0.05f)
-        simTime += clampedDt
-        if (simTime >= 86400f) simTime -= 86400f
-
-        updateGeometry(w.coerceAtLeast(240f), h.coerceAtLeast(320f), config.waterlinePercent, isWallpaperMode, parallaxX, parallaxY)
-        if (!initialized) {
-            initializeEntities()
-            initialized = true
-        }
-        val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
-        resolveAquariumPalette(config, snapshot)
-        updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
-
-        // Build unified depth-sorted draw queue (identical to Canvas path, zero allocations!)
-        var qCount = 0
-        fun enqueue(kind: Int, idx: Int, z: Float) {
-            if (qCount < maxEntities) {
-                drawKind[qCount] = kind
-                drawIdx[qCount] = idx
-                drawZ[qCount] = z
-                qCount++
-            }
-        }
-        enqueue(6, 0, 0.54f)
-        enqueue(7, 0, 0.25f)
-        enqueue(8, 0, 0.11f)
-        for (i in 0 until activeBettaCount) enqueue(0, i, bettas[i].sortZ)
-        for (i in rasboras.indices) enqueue(9, i, rasboras[i].sortZ)
-        for (i in glassCats.indices) enqueue(10, i, glassCats[i].sortZ)
-        enqueue(11, 0, kuhli.sortZ)
-        if (config.enableBottomFeeders) {
-            for (i in otos.indices) enqueue(1, i, otos[i].zDepth)
-            enqueue(2, 0, pleco.zDepth)
-            for (i in corys.indices) enqueue(3, i, corys[i].sortZ)
-            for (i in shrimps.indices) enqueue(4, i, shrimps[i].zDepth)
-            enqueue(5, 0, snail.zDepth)
-        }
-        for (i in 1 until qCount) {
-            val kK = drawKind[i]; val kI = drawIdx[i]; val kZ = drawZ[i]
-            var j = i - 1
-            while (j >= 0 && drawZ[j] < kZ) {
-                drawKind[j + 1] = drawKind[j]; drawIdx[j + 1] = drawIdx[j]; drawZ[j + 1] = drawZ[j]
-                j--
-            }
-            drawKind[j + 1] = kK; drawIdx[j + 1] = kI; drawZ[j + 1] = kZ
-        }
-        gpuQueueCount = qCount
-    }
-
-    internal fun getGpuStaticKey(w: Int, h: Int, waterClarity: Float): Int {
-        var k = w
-        k = k * 31 + h
-        k = k * 31 + tankY.roundToInt()
-        k = k * 31 + tankW.roundToInt()
-        k = k * 31 + tankH.roundToInt()
-        k = k * 31 + (waterClarity * 20f).roundToInt()
-        k = k * 31 + computeStaticPalHash()
-        return k
-    }
-
-    internal fun getGpuAtlasKey(): Int {
-        var k = morphVersion
-        k = k * 31 + aqPal.contour
-        k = k * 31 + aqPal.fernHi
-        k = k * 31 + aqPal.fernDark
-        k = k * 31 + aqPal.plantFront
-        k = k * 31 + aqPal.cryptBronze
-        k = k * 31 + aqPal.mossHi
-        k = k * 31 + (if (aqPal.isAmoled) 1 else 0)
-        return k
-    }
-
-    internal fun bakeGpuRoomBackdropBitmap(w: Int, h: Int): Bitmap {
-        // Exact Mali power-of-two 1024x2048 dithered RGB_565 (4.0 MB GPU — crisp static room, lamp & oak shelf!)
-        val texW = 1024
-        val texH = 2048
-        val bmp = Bitmap.createBitmap(texW, texH, Bitmap.Config.RGB_565)
-        val c = Canvas(bmp)
-        c.scale(texW.toFloat() / w.coerceAtLeast(240).toFloat(), texH.toFloat() / h.coerceAtLeast(320).toFloat())
-        val prevDitherFill = fillPaint.isDither
-        val prevDitherGrad = gradPaint.isDither
-        fillPaint.isDither = true
-        gradPaint.isDither = true
-        val savedBeamTop = aqPal.beamTop
-        val savedBeamBot = aqPal.beamBot
-        if (aqPal.isAmoled) {
-            aqPal.beamTop = withAlpha(savedBeamTop, ((savedBeamTop ushr 24) * 0.42f).toInt().coerceIn(8, 24))
-            aqPal.beamBot = withAlpha(savedBeamBot, 0)
-        }
-        try {
-            drawRoomAndLamp(c, enableBatteryIndicator = false, isCharging = false)
-        } finally {
-            aqPal.beamTop = savedBeamTop
-            aqPal.beamBot = savedBeamBot
-            fillPaint.isDither = prevDitherFill
-            gradPaint.isDither = prevDitherGrad
-        }
-        gradPaint.shader = null
-        roomGrad = null; beamGrad = null
-        cachedRoomH = -1f; cachedBeamSpan = -1f; cachedHaloCol = 0
-        wallHaloBitmap?.let { if (!it.isRecycled) it.recycle() }; wallHaloBitmap = null
-        return bmp
-    }
-
-    /**
-     * Renders ONLY the crisp tank interior (`tankX..tankX+tankW, tankY..tankY+tankH`) into a compact reusable
-     * RGB_565 bitmap (e.g. 800x920) using 100% REAL LIVE articulated painters for every fish, critter & swaying plant!
-     * Static water/sunbeams/substrate/hardscape layers stay pre-baked so 85% of the tank is a 0.25ms memcpy.
-     */
-    internal fun renderLiveTankRegion(
-        targetBmp: Bitmap,
-        targetCanvas: Canvas,
-        config: WallpaperConfig,
-        isBatterySaver: Boolean
-    ) {
-        val tw = targetBmp.width
-        val th = targetBmp.height
-        val sx = tw.toFloat() / tankW.coerceAtLeast(64f)
-        val sy = th.toFloat() / tankH.coerceAtLeast(64f)
-
-        val tankKey = (tw * 31 + th) * 31 + (config.waterClarity * 20f).roundToInt() * 31 + computeStaticPalHash()
-        var tiBmp = staticTankInteriorBitmap
-        if (tiBmp == null || tiBmp.isRecycled || cachedTankIntKey != tankKey) {
-            tiBmp?.let { if (!it.isRecycled) it.recycle() }
-            cachedTankIntKey = tankKey
-            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.RGB_565)
-            val c = Canvas(bmp)
-            c.scale(sx, sy)
-            c.translate(-tankX, -tankY)
-            val prevDither = gradPaint.isDither
-            gradPaint.isDither = true
-            try {
-                drawStaticWaterAndSeams(c)
-                drawStaticRaysAndShade(c, config.waterClarity, isBatterySaver)
-                drawBackgroundFlora(c, isBatterySaver)
-                drawStaticSubstrate(c)
-                drawAdaGlassHardware(c)
-                drawInteriorDepthVignette(c)
-            } finally {
-                gradPaint.isDither = prevDither
-            }
-            gradPaint.shader = null
-            waterGrad = null; sandGrad = null
-            cachedWaterSpan = -1f; cachedSandSpan = -1f
-            interiorVignetteBitmap?.let { if (!it.isRecycled) it.recycle() }; interiorVignetteBitmap = null
-            staticTankInteriorBitmap = bmp
-            tiBmp = bmp
-            // Rebuild mid/fore hardscape at compact tank-region scale too so blits are 1:1 & tiny in RAM!
-            staticMidHardscapeBitmap?.let { if (!it.isRecycled) it.recycle() }
-            staticMidHardscapeBitmap = null
-            staticForeBotanicalsBitmap?.let { if (!it.isRecycled) it.recycle() }
-            staticForeBotanicalsBitmap = null
-        }
-
-        // 1. Single 0.25ms memcpy of static tank interior!
-        targetCanvas.drawBitmap(tiBmp, 0f, 0f, null)
-
-        // 2. Render 100% live articulated fauna, swaying botanicals, caustics, bubbles, meniscus & glass rim!
-        val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
-        targetCanvas.save()
-        targetCanvas.scale(sx, sy)
-        targetCanvas.translate(-tankX, -tankY)
-
-        drawWaterMotesOnly(targetCanvas, isBatterySaver)
-        drawUndersideMeniscusReflections(targetCanvas, activeBettaCount)
-        drawSandCausticsOnly(targetCanvas, isBatterySaver)
-        drawCreatureSandShadows(targetCanvas, activeBettaCount, config.enableBottomFeeders)
-
-        for (q in 0 until gpuQueueCount) {
-            when (drawKind[q]) {
-                0 -> drawArticulatedBetta(targetCanvas, bettas[drawIdx[q]], isBatterySaver)
-                1 -> drawOtocinclus(targetCanvas, otos[drawIdx[q]])
-                2 -> drawBristlenosePleco(targetCanvas)
-                3 -> drawCorydoras(targetCanvas, corys[drawIdx[q]])
-                4 -> drawCherryShrimp(targetCanvas, shrimps[drawIdx[q]])
-                5 -> drawMysterySnail(targetCanvas)
-                6 -> drawMidgroundHardscape(targetCanvas, isBatterySaver)
-                7 -> drawForegroundBotanicals(targetCanvas)
-                8 -> drawForegroundFramingPlants(targetCanvas)
-                9 -> drawHarlequinRasbora(targetCanvas, rasboras[drawIdx[q]])
-                10 -> drawGlassCatfish(targetCanvas, glassCats[drawIdx[q]])
-                11 -> drawKuhliLoach(targetCanvas)
-            }
-        }
-
-        drawSandPuffs(targetCanvas)
-        drawFloatingCanopyAndBubbleNest(targetCanvas)
-        drawBubblesAndPellets(targetCanvas)
-        drawMeniscusHighlight(targetCanvas)
-        drawGlassFrame(targetCanvas)
-
-        targetCanvas.restore()
-    }
-
-    internal fun renderGpuCatOverlay(target: Bitmap, fullW: Float, fullH: Float) {
-        target.eraseColor(0)
-        if (catState == CatState.HIDDEN) return
-        val c = Canvas(target)
-        val sx = target.width.toFloat() / fullW.coerceAtLeast(1f)
-        val sy = target.height.toFloat() / fullH.coerceAtLeast(1f)
-        c.scale(sx, sy)
-        c.save()
-        c.clipRect(0f, 0f, fullW, tankY + 2f)
-        drawCatBehindGlass(c)
-        c.restore()
-        drawCatTailPeek(c)
-        drawCatPawOverlay(c)
-    }
-
-    internal val gpuTankX: Float get() = tankX
-    internal val gpuTankY: Float get() = tankY
-    internal val gpuTankW: Float get() = tankW
-    internal val gpuTankH: Float get() = tankH
-    internal val gpuLampY: Float get() = lampY
-    internal val gpuLampW: Float get() = lampW
-    internal val gpuLampPulseTimer: Float get() = lampPulseTimer
-    internal val gpuSimTime: Float get() = simTime
-    internal val gpuLampGlowColor: Int get() = aqPal.lampGlow
-    internal val gpuCatActive: Boolean get() = catState != CatState.HIDDEN
 
     companion object {
         internal const val SPINE_N = 12

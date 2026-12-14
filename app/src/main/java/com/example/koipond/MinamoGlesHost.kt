@@ -42,7 +42,19 @@ internal class MinamoGlesHost {
                 Log.w(TAG, "eglInitialize failed")
                 return false
             }
-            val attribList = intArrayOf(
+            // Prefer opaque RGBX_8888 (ALPHA_SIZE=0) so HWC skips bottom-layer alpha blending; fall back to RGBA_8888
+            val opaqueAttribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 0,
+                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_STENCIL_SIZE, 0,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_NONE
+            )
+            val fallbackAttribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
@@ -55,12 +67,16 @@ internal class MinamoGlesHost {
             )
             val configs = arrayOfNulls<EGLConfig>(1)
             val numConfigs = IntArray(1)
-            if (!EGL14.eglChooseConfig(disp, attribList, 0, configs, 0, 1, numConfigs, 0) ||
-                numConfigs[0] <= 0 || configs[0] == null
-            ) {
-                Log.w(TAG, "eglChooseConfig failed")
-                EGL14.eglTerminate(disp)
-                return false
+            val choseOpaque = EGL14.eglChooseConfig(disp, opaqueAttribs, 0, configs, 0, 1, numConfigs, 0) &&
+                numConfigs[0] > 0 && configs[0] != null
+            if (!choseOpaque) {
+                if (!EGL14.eglChooseConfig(disp, fallbackAttribs, 0, configs, 0, 1, numConfigs, 0) ||
+                    numConfigs[0] <= 0 || configs[0] == null
+                ) {
+                    Log.w(TAG, "eglChooseConfig failed")
+                    EGL14.eglTerminate(disp)
+                    return false
+                }
             }
             val ctxAttribs = intArrayOf(
                 EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,

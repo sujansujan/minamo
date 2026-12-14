@@ -5,18 +5,22 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import androidx.core.content.res.ResourcesCompat
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
+
+private fun hypot(dx: Float, dy: Float): Float = sqrt(dx * dx + dy * dy)
 
 /**
  * 15 Distinct Ocean Species (3 schooling baitfish + 12 reef & pelagic swimmers).
@@ -473,17 +477,20 @@ class MinamoSimulation {
     private var schoolFlowDir = 1f
     private var schoolTargetTimer = 4f
 
-    // Pre-baked Sky + Water Gradient Backdrop for Ocean & Zen Pond (1 single 0.3ms memcpy instead of 887K CPU gradient pixels/frame!)
+    // Pre-baked 8x1024 (16 KB!) GPU-resident vertical sky/water gradient strip (0ms CPU, zero banding!)
     private var oceanBackdropBitmap: Bitmap? = null
     private var cachedBgW = 0
     private var cachedBgH = 0
     private var cachedBgSplitRow = -1
+    private var cachedBgHwMode = false
     private var cachedSkyTopColor = 0
     private var cachedSkyHorizonColor = 0
     private var cachedGradTopColor = 0
     private var cachedGradDeepColor = 0
     private var cachedGradMeniscusColor = 0
-    private val backdropGradPaint = Paint()
+    private val backdropGradPaint = Paint().apply { isDither = true }
+    private val backdropBlitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val backdropDstRect = RectF()
 
     // Lazy font loading (only loads jetbrains_mono_regular.ttf when Ocean/Zen Pond draws, skipped in Aquarium!)
     private var appContext: Context? = null
@@ -513,46 +520,15 @@ class MinamoSimulation {
         private set
     private var nextBubbleIdx = 0
 
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = MinamoPaint(Paint.Style.FILL).apply {
         typeface = Typeface.MONOSPACE
-        fontFeatureSettings = "liga 0, calt 0"
-        textAlign = Paint.Align.LEFT
-        isSubpixelText = true
     }
-    private val bgPaint = Paint()
+    private val bgPaint = MinamoPaint(Paint.Style.FILL)
     private val creatureRenderer by lazy(LazyThreadSafetyMode.NONE) { MarineCreatureRenderer() }
     private val sceneRenderer by lazy(LazyThreadSafetyMode.NONE) { OceanSceneRenderer() }
     private val aquariumEngineLazy = lazy(LazyThreadSafetyMode.NONE) { AquariumBiotopeEngine() }
     internal val aquariumEngine: AquariumBiotopeEngine
         get() = aquariumEngineLazy.value
-
-    internal fun stepAquariumForGpu(
-        w: Float,
-        h: Float,
-        dt: Float,
-        config: WallpaperConfig,
-        parallaxX: Float,
-        parallaxY: Float,
-        isBatterySaver: Boolean,
-        isWallpaperMode: Boolean,
-        isSystemDark: Boolean
-    ): AquariumBiotopeEngine {
-        val snapshot = TimeOfDayPalette.resolve(
-            mode = config.timeCycleMode,
-            family = config.paletteFamily,
-            themeMode = config.themeMode,
-            isSystemDark = isSystemDark
-        )
-        lastResolvedSnapshot = snapshot
-        if (lastSceneBiome != SceneBiome.AQUARIUM) {
-            releaseOceanBackdropCache()
-            lastSceneBiome = SceneBiome.AQUARIUM
-        }
-        val aq = aquariumEngine
-        aq.stepSimulationForGpu(w, h, dt, config, snapshot, parallaxX, parallaxY, isBatterySaver, isWallpaperMode)
-        hasHighMotionActivity = aq.isHighMotion
-        return aq
-    }
 
     val activeAquariumSummary: String
         get() = aquariumEngine.activeCommunitySummary
@@ -655,7 +631,9 @@ class MinamoSimulation {
         bp.maxAge = 1.0f + (nextPlanktonIdx % 5) * 0.18f
     }
 
-    private fun drawCharZeroAlloc(canvas: Canvas, ch: Char, x: Float, y: Float, paint: Paint) {
+    private val swCanvasWrap = MinamoCanvas()
+
+    private fun drawCharZeroAlloc(canvas: MinamoCanvas, ch: Char, x: Float, y: Float, paint: MinamoPaint) {
         singleCharBuf[0] = ch
         canvas.drawText(singleCharBuf, 0, 1, x, y, paint)
     }
@@ -1171,6 +1149,35 @@ class MinamoSimulation {
         previewHourOverride: Float? = null,
         isCharging: Boolean = false
     ) {
+        swCanvasWrap.bindCanvas(canvas)
+        updateAndRender(
+            canvas = swCanvasWrap,
+            dt = dt,
+            config = config,
+            parallaxX = parallaxX,
+            parallaxY = parallaxY,
+            isBatterySaver = isBatterySaver,
+            isWallpaperMode = isWallpaperMode,
+            batteryPercent = batteryPercent,
+            isSystemDark = isSystemDark,
+            previewHourOverride = previewHourOverride,
+            isCharging = isCharging
+        )
+    }
+
+    fun updateAndRender(
+        canvas: MinamoCanvas,
+        dt: Float,
+        config: WallpaperConfig,
+        parallaxX: Float,
+        parallaxY: Float,
+        isBatterySaver: Boolean,
+        isWallpaperMode: Boolean,
+        batteryPercent: Int = 85,
+        isSystemDark: Boolean = true,
+        previewHourOverride: Float? = null,
+        isCharging: Boolean = false
+    ) {
         val clampedDt = dt.coerceIn(0.001f, 0.05f)
         simTime += clampedDt
         if (simTime >= 86400f) {
@@ -1246,19 +1253,23 @@ class MinamoSimulation {
         val oceanCurrent = sin(simTime * 0.16f) * 0.75f + cos(simTime * 0.09f) * 0.45f
 
         if (isTrueBlackOled) {
-            bgPaint.color = 0xFF000000.toInt()
-            canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), bgPaint)
+            // In GLES mode beginFrame() already executed hardware glClear(0, 0, 0, 1) -> skip 3.55M-pixel full-screen quad!
+            if (!canvas.isGlesBackend) {
+                canvas.drawColor(0xFF000000.toInt())
+            }
         } else {
             val wInt = canvas.width.coerceAtLeast(1)
             val hInt = canvas.height.coerceAtLeast(1)
             val baseSplitPx = waterlineRow * cellHeightPx
             val splitPx = splitRow * cellHeightPx
             val shiftPx = splitPx - baseSplitPx
+            val isHw = canvas.isHardwareAccelerated
 
             var bgBmp = oceanBackdropBitmap
             if (bgBmp == null || bgBmp.isRecycled ||
                 cachedBgW != wInt || cachedBgH != hInt ||
                 cachedBgSplitRow != waterlineRow ||
+                cachedBgHwMode != isHw ||
                 cachedSkyTopColor != pal.skyBg ||
                 cachedSkyHorizonColor != pal.skyHorizonBg ||
                 cachedGradTopColor != pal.waterBgTop ||
@@ -1269,41 +1280,51 @@ class MinamoSimulation {
                 cachedBgW = wInt
                 cachedBgH = hInt
                 cachedBgSplitRow = waterlineRow
+                cachedBgHwMode = isHw
                 cachedSkyTopColor = pal.skyBg
                 cachedSkyHorizonColor = pal.skyHorizonBg
                 cachedGradTopColor = pal.waterBgTop
                 cachedGradDeepColor = pal.waterBgDeep
                 cachedGradMeniscusColor = pal.meniscusWaveFg
 
-                val bmp = Bitmap.createBitmap(wInt, hInt, Bitmap.Config.RGB_565)
+                // Pure 1D vertical gradient -> 8x1024 RGB_565 strip is only 16 KB (450x smaller than 1280x2772!)
+                val stripW = 8
+                val stripH = 1024
+                val splitFrac = (baseSplitPx / hInt.toFloat()).coerceIn(0.05f, 0.95f)
+                val stripSplitY = splitFrac * stripH
+                val bmp = Bitmap.createBitmap(stripW, stripH, Bitmap.Config.RGB_565)
                 val bc = Canvas(bmp)
                 backdropGradPaint.isDither = true
                 val midSky = TimeOfDayPalette.lerpColor(pal.skyBg, pal.skyHorizonBg, 0.35f)
                 backdropGradPaint.shader = LinearGradient(
                     0f, 0f,
-                    0f, baseSplitPx.coerceAtLeast(1f),
+                    0f, stripSplitY.coerceAtLeast(1f),
                     intArrayOf(pal.skyBg, midSky, pal.skyHorizonBg),
                     floatArrayOf(0f, 0.65f, 1.0f),
                     Shader.TileMode.CLAMP
                 )
-                bc.drawRect(0f, 0f, wInt.toFloat(), baseSplitPx, backdropGradPaint)
+                bc.drawRect(0f, 0f, stripW.toFloat(), stripSplitY, backdropGradPaint)
 
                 val meniscusGlow = TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.meniscusWaveFg, 0.20f)
                 val midWater = TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.waterBgDeep, 0.58f)
                 backdropGradPaint.shader = LinearGradient(
-                    0f, baseSplitPx,
-                    0f, hInt.toFloat().coerceAtLeast(baseSplitPx + 1f),
+                    0f, stripSplitY,
+                    0f, stripH.toFloat().coerceAtLeast(stripSplitY + 1f),
                     intArrayOf(meniscusGlow, pal.waterBgTop, midWater, pal.waterBgDeep),
                     floatArrayOf(0f, 0.05f, 0.45f, 1.0f),
                     Shader.TileMode.CLAMP
                 )
-                bc.drawRect(0f, baseSplitPx, wInt.toFloat(), hInt.toFloat(), backdropGradPaint)
+                bc.drawRect(0f, stripSplitY, stripW.toFloat(), stripH.toFloat(), backdropGradPaint)
                 backdropGradPaint.shader = null
-                oceanBackdropBitmap = bmp
-                bgBmp = bmp
+                bgBmp = if (isHw && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val hw = try { bmp.copy(Bitmap.Config.HARDWARE, false) } catch (_: Throwable) { null }
+                    if (hw != null) { bmp.recycle(); hw } else bmp
+                } else {
+                    bmp
+                }
+                oceanBackdropBitmap = bgBmp
             }
 
-            // Single 0.3ms memcpy blit (handles vertical gyro tilt without re-evaluating 887K gradient pixels!)
             if (shiftPx > 0.5f) {
                 bgPaint.color = pal.skyBg
                 canvas.drawRect(0f, 0f, wInt.toFloat(), shiftPx + 1f, bgPaint)
@@ -1311,7 +1332,8 @@ class MinamoSimulation {
                 bgPaint.color = pal.waterBgDeep
                 canvas.drawRect(0f, hInt + shiftPx - 1f, wInt.toFloat(), hInt.toFloat(), bgPaint)
             }
-            canvas.drawBitmap(bgBmp, 0f, shiftPx, null)
+            backdropDstRect.set(0f, shiftPx, wInt.toFloat(), hInt.toFloat() + shiftPx)
+            canvas.drawBitmap(bgBmp, null, backdropDstRect, backdropBlitPaint)
         }
 
         // Direct zero-allocation glyph writer (eliminates 13,448-cell per-frame grid clear + scan!)
