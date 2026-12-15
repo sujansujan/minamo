@@ -32,8 +32,20 @@ class OceanSceneRenderer {
     }
 
     private fun drawChar(canvas: MinamoCanvas, ch: Char, x: Float, y: Float, paint: MinamoPaint) {
-        singleCharBuf[0] = ch
-        canvas.drawText(singleCharBuf, 0, 1, x, y, paint)
+        // Pure-vector glint replacement (zero ASCII glyph clutter & zero glyph-atlas texture switches!)
+        val r = when (ch) {
+            '◉' -> (paint.textSize * 0.24f).coerceIn(2.0f, 5.2f)
+            '*', '@', '°' -> (paint.textSize * 0.17f).coerceIn(1.5f, 3.6f)
+            else -> (paint.textSize * 0.11f).coerceIn(1.1f, 2.2f)
+        }
+        val cy = y - paint.textSize * 0.30f
+        val cx = x + paint.textSize * 0.26f
+        val col = if ((paint.color ushr 24) == 0) paint.color else (paint.color and 0x00FFFFFF) or (minOf((paint.color ushr 24) and 0xFF, 165) shl 24)
+        if (ch == '~' || ch == '=') {
+            canvas.drawLineColor(cx - r * 1.6f, cy, cx + r * 1.6f, cy, 1.15f, col)
+        } else {
+            canvas.drawCircleColor(cx, cy, r, col)
+        }
     }
 
     // =========================================================================

@@ -445,7 +445,111 @@ class MinamoCanvas {
         val g = gles
         if (g != null) {
             g.fillTriangle(x0, y0, x1, y1, x2, y2, paint.color)
+        } else {
+            val sc = swCanvas ?: return
+            scratchTriPath.rewind()
+            scratchTriPath.moveTo(x0, y0)
+            scratchTriPath.lineTo(x1, y1)
+            scratchTriPath.lineTo(x2, y2)
+            scratchTriPath.close()
+            sc.drawPath(scratchTriPath, paint.toNativePaint())
         }
+    }
+
+    fun drawTriangleColor(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, colorArgb: Int) {
+        val g = gles
+        if (g != null) {
+            g.fillTriangle(x0, y0, x1, y1, x2, y2, colorArgb)
+        } else {
+            val sc = swCanvas ?: return
+            scratchSwFill.color = colorArgb
+            scratchTriPath.rewind()
+            scratchTriPath.moveTo(x0, y0)
+            scratchTriPath.lineTo(x1, y1)
+            scratchTriPath.lineTo(x2, y2)
+            scratchTriPath.close()
+            sc.drawPath(scratchTriPath, scratchSwFill)
+        }
+    }
+
+    fun drawQuadColor(
+        x0: Float, y0: Float,
+        x1: Float, y1: Float,
+        x2: Float, y2: Float,
+        x3: Float, y3: Float,
+        colorArgb: Int
+    ) {
+        val g = gles
+        if (g != null) {
+            g.fillQuad(x0, y0, x1, y1, x2, y2, x3, y3, colorArgb)
+        } else {
+            val sc = swCanvas ?: return
+            scratchSwFill.color = colorArgb
+            scratchTriPath.rewind()
+            scratchTriPath.moveTo(x0, y0)
+            scratchTriPath.lineTo(x1, y1)
+            scratchTriPath.lineTo(x2, y2)
+            scratchTriPath.lineTo(x3, y3)
+            scratchTriPath.close()
+            sc.drawPath(scratchTriPath, scratchSwFill)
+        }
+    }
+
+    fun drawQuadGrad(
+        x0: Float, y0: Float, c0: Int,
+        x1: Float, y1: Float, c1: Int,
+        x2: Float, y2: Float, c2: Int,
+        x3: Float, y3: Float, c3: Int
+    ) {
+        val g = gles
+        if (g != null) {
+            g.fillQuadGrad(x0, y0, c0, x1, y1, c1, x2, y2, c2, x3, y3, c3)
+        } else {
+            val sc = swCanvas ?: return
+            scratchSwFill.color = TimeOfDayPalette.lerpColor(
+                TimeOfDayPalette.lerpColor(c0, c1, 0.5f),
+                TimeOfDayPalette.lerpColor(c2, c3, 0.5f),
+                0.5f
+            )
+            scratchTriPath.rewind()
+            scratchTriPath.moveTo(x0, y0)
+            scratchTriPath.lineTo(x1, y1)
+            scratchTriPath.lineTo(x2, y2)
+            scratchTriPath.lineTo(x3, y3)
+            scratchTriPath.close()
+            sc.drawPath(scratchTriPath, scratchSwFill)
+        }
+    }
+
+    fun drawLineColor(x0: Float, y0: Float, x1: Float, y1: Float, strokeW: Float, colorArgb: Int) {
+        val g = gles
+        if (g != null) {
+            g.strokeLine(x0, y0, x1, y1, strokeW, colorArgb)
+        } else {
+            val sc = swCanvas ?: return
+            scratchSwStroke.color = colorArgb
+            scratchSwStroke.strokeWidth = strokeW
+            sc.drawLine(x0, y0, x1, y1, scratchSwStroke)
+        }
+    }
+
+    fun drawCircleColor(cx: Float, cy: Float, radius: Float, colorArgb: Int) {
+        val g = gles
+        if (g != null) {
+            g.fillCircle(cx, cy, radius, colorArgb)
+        } else {
+            val sc = swCanvas ?: return
+            scratchSwFill.color = colorArgb
+            sc.drawCircle(cx, cy, radius, scratchSwFill)
+        }
+    }
+
+    private val scratchTriPath = Path()
+    private val scratchSwFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val scratchSwStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     // Zero-JNI MinamoPaint overloads (0 libhwui.so transitions per draw call!)

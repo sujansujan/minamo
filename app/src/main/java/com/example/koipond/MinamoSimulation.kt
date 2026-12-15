@@ -1336,24 +1336,20 @@ class MinamoSimulation {
             canvas.drawBitmap(bgBmp, null, backdropDstRect, backdropBlitPaint)
         }
 
-        // Direct zero-allocation glyph writer (eliminates 13,448-cell per-frame grid clear + scan!)
-        fun setCell(c: Int, r: Int, ch: Char, color: Int) {
-            if (c !in 0 until cols || r !in 0 until rows || ch == ' ') return
-            if (r < topCalmRow && isWallpaperMode && r % 2 == 1) return
-            textPaint.color = color
-            drawCharZeroAlloc(canvas, ch, c * cellWidthPx, r * cellHeightPx + baselineOffsetPx, textPaint)
-        }
-
-        fun drawStringAtGrid(c: Int, r: Int, text: String, color: Int) {
-            if (r !in 0 until rows) return
-            if (r < topCalmRow && isWallpaperMode && r % 2 == 1) return
-            textPaint.color = color
-            for (i in text.indices) {
-                val ch = text[i]
-                val col = c + i
-                if (ch != ' ' && col in 0 until cols) {
-                    drawCharZeroAlloc(canvas, ch, col * cellWidthPx, r * cellHeightPx + baselineOffsetPx, textPaint)
-                }
+        // Clean pure-vector atmospheric dot/glint writer (zero ASCII clutter, zero glyph-atlas texture switches!)
+        fun drawAtmosphericDot(c: Float, r: Float, radiusPx: Float, color: Int, stroked: Boolean = false) {
+            if (c < 0f || c >= cols || r < 0f || r >= rows) return
+            if (r < topCalmRow && isWallpaperMode && (r.toInt() and 1) == 1) return
+            val x = c * cellWidthPx
+            val y = r * cellHeightPx + baselineOffsetPx * 0.5f
+            if (stroked) {
+                bgPaint.style = Paint.Style.STROKE
+                bgPaint.strokeWidth = 1.1f
+                bgPaint.color = color
+                canvas.drawCircle(x, y, radiusPx, bgPaint)
+                bgPaint.style = Paint.Style.FILL
+            } else {
+                canvas.drawCircleColor(x, y, radiusPx, color)
             }
         }
 
@@ -1372,8 +1368,9 @@ class MinamoSimulation {
                 val sc = ((s * 17 + 7 + pShiftInt) % (cols - 2)).coerceAtLeast(1)
                 val sr = ((s * 9 + 3) % (splitRow - 4)).coerceAtLeast(1)
                 val twinkle = sin(simTime * 2.2f + s * 1.7f)
-                val starChar = if (twinkle > 0.35f) '*' else '.'
-                setCell(sc, sr, starChar, pal.celestialGlyph)
+                val starR = if (twinkle > 0.35f) (cellWidthPx * 0.16f).coerceIn(1.5f, 3.0f) else (cellWidthPx * 0.095f).coerceIn(1.0f, 1.8f)
+                val starAlpha = if (twinkle > 0.35f) 225 else 140
+                drawAtmosphericDot(sc.toFloat(), sr.toFloat(), starR, (pal.celestialGlyph and 0x00FFFFFF) or (starAlpha shl 24))
             }
             if (!shootingStar.active) {
                 shootingStar.timer -= clampedDt
@@ -1385,10 +1382,13 @@ class MinamoSimulation {
             } else {
                 shootingStar.colX += shootingStar.vx * clampedDt
                 shootingStar.rowY += shootingStar.vy * clampedDt
-                val sc = shootingStar.colX.roundToInt()
-                val sr = shootingStar.rowY.roundToInt()
+                val sc = shootingStar.colX
+                val sr = shootingStar.rowY
                 if (sr < splitRow - 4 && sc < cols - 4) {
-                    drawStringAtGrid(sc - 3, sr, "---*", pal.fishGold)
+                    val sx = sc * cellWidthPx
+                    val sy = sr * cellHeightPx + baselineOffsetPx * 0.5f
+                    canvas.drawLineColor(sx - cellWidthPx * 3.4f, sy - cellHeightPx * 0.7f, sx, sy, 1.4f, (pal.fishGold and 0x00FFFFFF) or (175 shl 24))
+                    canvas.drawCircleColor(sx, sy, 2.3f, pal.fishGold)
                 } else {
                     shootingStar.active = false
                     shootingStar.timer = 16f + (sin(simTime) * 0.5f + 0.5f) * 14f
@@ -1464,15 +1464,14 @@ class MinamoSimulation {
         for (gRow in 1..4) {
             val halfSpan = (5 - gRow).coerceAtLeast(1)
             val rowMix = (1f - gRow * 0.17f) * (if (calmScrim) 0.55f else 0.88f)
-            val gCol = TimeOfDayPalette.lerpColor(pal.waterBgTop, glitterColor, rowMix)
+            val gCol = (TimeOfDayPalette.lerpColor(pal.waterBgTop, glitterColor, rowMix) and 0x00FFFFFF) or (175 shl 24)
+            val gy = (splitRow + gRow) * cellHeightPx + baselineOffsetPx * 0.35f
             for (off in -halfSpan..halfSpan) {
                 val shimmer = sin(simTime * 3.4f + gRow * 1.9f + off * 1.3f)
                 if (shimmer > 0.28f) {
-                    val gCh = when {
-                        gRow <= 2 -> if (shimmer > 0.70f) '~' else '-'
-                        else -> if (shimmer > 0.65f) ':' else '·'
-                    }
-                    setCell(glitterBaseCol + off, splitRow + gRow, gCh, gCol)
+                    val gx = (glitterBaseCol + off) * cellWidthPx
+                    val halfLen = cellWidthPx * (if (gRow <= 2) 0.44f else 0.26f) * (0.65f + 0.35f * shimmer)
+                    canvas.drawLineColor(gx - halfLen, gy, gx + halfLen, gy, if (gRow <= 2) 1.5f else 1.15f, gCol)
                 }
             }
         }
@@ -1549,24 +1548,20 @@ class MinamoSimulation {
             }
 
             if (b.zDepth >= 0.18f) {
-                val bc = (b.colX + pShiftCols * (0.8f - b.zDepth * 0.6f)).roundToInt()
-                val br = b.rowY.roundToInt()
-                if (br in (splitRow + 2) until (floorRow - 1) && bc in 0 until cols) {
-                    val bChar = if (b.isBubble) {
-                        when {
-                            b.zDepth < 0.42f -> 'o'
-                            b.zDepth < 0.70f -> '°'
-                            else -> '·'
-                        }
-                    } else {
-                        if (snapshot.isNight && (i + wavePhase) % 3 == 0) '·' else '.'
-                    }
+                val bc = b.colX + pShiftCols * (0.8f - b.zDepth * 0.6f)
+                val br = b.rowY
+                if (br > splitRow + 2 && br < floorRow - 1 && bc in 0f..(cols - 1f)) {
                     val bCol = if (snapshot.isNight && !b.isBubble) {
-                        pal.fishRose
+                        (pal.fishRose and 0x00FFFFFF) or (155 shl 24)
                     } else {
-                        TimeOfDayPalette.lerpColor(pal.bubbleFg, pal.waterBgDeep, b.zDepth * 0.65f)
+                        (TimeOfDayPalette.lerpColor(pal.bubbleFg, pal.waterBgDeep, b.zDepth * 0.65f) and 0x00FFFFFF) or (if (b.isBubble) 185 else 115 shl 24)
                     }
-                    setCell(bc, br, bChar, bCol)
+                    val brRad = if (b.isBubble) {
+                        (cellWidthPx * (0.28f - b.zDepth * 0.16f)).coerceIn(1.5f, 4.2f)
+                    } else {
+                        (cellWidthPx * 0.11f).coerceIn(1.0f, 2.0f)
+                    }
+                    drawAtmosphericDot(bc, br, brRad, bCol, stroked = b.isBubble && b.zDepth < 0.52f)
                 }
             }
         }
@@ -1821,7 +1816,8 @@ class MinamoSimulation {
             pitchDeg: Float = 0.0f,
             animPhase: Float = 0f,
             allowAboveWater: Boolean = false,
-            isChomping: Boolean = false
+            isChomping: Boolean = false,
+            turnCurve: Float = 0f
         ) {
             val zClamped = zDepth.coerceIn(0.0f, 1.0f)
             val lengthPx = creatureLengthPx(lengthFrac, zClamped)
@@ -1864,7 +1860,8 @@ class MinamoSimulation {
                 animPhase = animPhase,
                 isChomping = isChomping,
                 waterSurfacePx = waterSurfacePx,
-                allowAboveWater = allowAboveWater
+                allowAboveWater = allowAboveWater,
+                turnCurve = turnCurve
             )
         }
 
@@ -2733,16 +2730,15 @@ class MinamoSimulation {
 
             if (!drewMidgroundCaustics && itemZ <= 0.35f) {
                 drewMidgroundCaustics = true
-                if (!snapshot.isNight && config.waterClarity > 0.55f) {
-                    textPaint.color = pal.sunRayFg
+                if (!snapshot.isNight && config.waterClarity > 0.55f && !isTrueBlackOled) {
+                    val moteCol = (pal.sunRayFg and 0x00FFFFFF) or (95 shl 24)
                     for (rayIdx in 0..2) {
                         val baseCol = cols * (0.22f + rayIdx * 0.26f) + sin(simTime * 0.5f + rayIdx) * 2.5f + pShiftCols * 0.65f
-                        for (step in 1..5) {
-                            val rFloat = splitRow + step * 6.5f + sin(simTime * 1.8f + step) * 0.6f
+                        for (step in 1..4) {
+                            val rFloat = splitRow + step * 7.2f + sin(simTime * 1.8f + step) * 0.6f
                             val cFloat = baseCol + step * 3.2f
                             if (rFloat < floorRow - 6) {
-                                val ch = if ((step + wavePhase) % 2 == 0) '+' else '/'
-                                drawCharZeroAlloc(canvas, ch, cFloat * cellWidthPx, rFloat * cellHeightPx + baselineOffsetPx, textPaint)
+                                canvas.drawCircleColor(cFloat * cellWidthPx, rFloat * cellHeightPx, (cellWidthPx * 0.14f).coerceIn(1.2f, 2.6f), moteCol)
                             }
                         }
                     }
@@ -2820,13 +2816,15 @@ class MinamoSimulation {
                         cosYaw = cosYaw,
                         sinYaw = sinYaw,
                         pitchDeg = f.pitchDeg,
-                        animPhase = f.animPhase
+                        animPhase = f.animPhase,
+                        turnCurve = wrapAngle(f.targetYaw - f.yaw).coerceIn(-0.85f, 0.85f)
                     )
 
                     if (f.isEvading || f.startleTimer > 0f) {
                         val wakeCol = if (f.facingDir >= 0) drawCol - 1.5f else drawCol + sw + 0.5f
-                        textPaint.color = pal.bubbleFg
-                        drawCharZeroAlloc(canvas, '~', wakeCol * cellWidthPx, parallaxDrawRow * cellHeightPx + baselineOffsetPx, textPaint)
+                        val wx = wakeCol * cellWidthPx
+                        val wy = parallaxDrawRow * cellHeightPx + baselineOffsetPx * 0.5f
+                        canvas.drawLineColor(wx - cellWidthPx * 0.6f, wy, wx + cellWidthPx * 0.6f, wy, 1.3f, (pal.bubbleFg and 0x00FFFFFF) or (165 shl 24))
                     }
                 }
                 1 -> {
@@ -2975,8 +2973,12 @@ class MinamoSimulation {
                     )
 
                     val trailCol = if (legFacingRight) legDrawCol - 2.0f else legDrawCol + legWidth + 1.0f
-                    textPaint.color = pal.fishGold
-                    drawCharZeroAlloc(canvas, if (wavePhase % 2 == 0) '*' else '·', trailCol * cellWidthPx, legDrawRow * cellHeightPx + baselineOffsetPx, textPaint)
+                    canvas.drawCircleColor(
+                        trailCol * cellWidthPx,
+                        legDrawRow * cellHeightPx + baselineOffsetPx * 0.5f,
+                        if (wavePhase % 2 == 0) 2.6f else 1.7f,
+                        (pal.fishGold and 0x00FFFFFF) or (205 shl 24)
+                    )
                 }
                 5 -> {
                     val predParallax = 0.85f - predator.zDepth * 0.65f
@@ -3089,32 +3091,20 @@ class MinamoSimulation {
             bp.zDepth = (bp.zDepth + bp.vz * clampedDt).coerceIn(0.06f, 0.92f)
 
             val lifeFrac = (bp.age / bp.maxAge).coerceIn(0f, 1f)
-            val glyph = if (bp.isScale) {
-                if ((idx + (bp.age * 6f).toInt()) % 2 == 0) '`' else ','
-            } else {
-                when {
-                    lifeFrac < 0.20f -> if (idx % 3 == 0) '@' else if (idx % 2 == 0) '#' else '%'
-                    lifeFrac < 0.55f -> if (idx % 2 == 0) '*' else ':'
-                    lifeFrac < 0.80f -> if (idx % 2 == 0) '~' else '.'
-                    else -> '·'
-                }
-            }
-
             val rawCol = when {
                 bp.isScale -> pal.fishGold
                 lifeFrac < 0.45f -> pal.bloodCore
                 else -> pal.bloodMist
             }
             val bpScale = 1.15f - bp.zDepth * 0.52f
-            textPaint.textSize = baseTextSizePx * bpScale
-            textPaint.color = TimeOfDayPalette.lerpColor(rawCol, pal.waterBgDeep, bp.zDepth * 0.60f)
-
+            val alpha = ((1f - lifeFrac) * 205f).toInt().coerceIn(20, 215)
+            val pCol = (TimeOfDayPalette.lerpColor(rawCol, pal.waterBgDeep, bp.zDepth * 0.60f) and 0x00FFFFFF) or (alpha shl 24)
             val bpParallax = 0.85f - bp.zDepth * 0.65f
             val bx = (bp.colX + pShiftCols * bpParallax) * cellWidthPx
-            val by = (bp.rowY + pShiftRowsFloat * bpParallax) * cellHeightPx + baselineOffsetPx
-            drawCharZeroAlloc(canvas, glyph, bx, by, textPaint)
+            val by = (bp.rowY + pShiftRowsFloat * bpParallax) * cellHeightPx + baselineOffsetPx * 0.5f
+            val rad = (cellWidthPx * (if (bp.isScale) 0.16f else (0.34f - lifeFrac * 0.16f)) * bpScale).coerceIn(1.2f, 5.2f)
+            canvas.drawCircleColor(bx, by, rad, pCol)
         }
-        textPaint.textSize = baseTextSizePx
 
         // =========================================================================
         // 11B. NIGHT BIOLUMINESCENT PLANKTON WAKES (Finger Drags & Passing Giants!)
@@ -3134,38 +3124,39 @@ class MinamoSimulation {
             bp.colX += (bp.vx + oceanCurrent * 0.35f) * clampedDt
             bp.rowY = (bp.rowY + bp.vy * clampedDt).coerceIn(splitRow + 1.2f, floorRow - 1.5f)
             val life = (bp.age / bp.maxAge).coerceIn(0f, 1f)
-            val ch = when {
-                life < 0.30f -> '*'
-                life < 0.65f -> '°'
-                else -> '·'
-            }
-            val glowColor = TimeOfDayPalette.lerpColor(pal.fishAqua, pal.waterBgDeep, life * 0.78f)
+            val alpha = ((1f - life) * 215f).toInt().coerceIn(24, 220)
+            val glowColor = (TimeOfDayPalette.lerpColor(pal.fishAqua, pal.waterBgDeep, life * 0.72f) and 0x00FFFFFF) or (alpha shl 24)
             val bParallax = 0.90f - bp.zDepth * 0.65f
-            textPaint.color = glowColor
-            drawCharZeroAlloc(
-                canvas,
-                ch,
+            val rad = (cellWidthPx * (0.24f - life * 0.12f)).coerceIn(1.3f, 3.6f)
+            canvas.drawCircleColor(
                 (bp.colX + pShiftCols * bParallax) * cellWidthPx,
-                (bp.rowY + pShiftRowsFloat * bParallax) * cellHeightPx + baselineOffsetPx,
-                textPaint
+                (bp.rowY + pShiftRowsFloat * bParallax) * cellHeightPx + baselineOffsetPx * 0.5f,
+                rad,
+                glowColor
             )
         }
 
         // =========================================================================
         // 12. EXTREME FOREGROUND GLASS-EDGE BOKEH BUBBLES
         // =========================================================================
-        textPaint.textSize = baseTextSizePx * 1.42f
-        val bokehColor = TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.bubbleFg, 0.55f)
-        textPaint.color = bokehColor
+        val bokehColor = (TimeOfDayPalette.lerpColor(pal.waterBgTop, pal.bubbleFg, 0.58f) and 0x00FFFFFF) or (145 shl 24)
+        bgPaint.style = Paint.Style.STROKE
+        bgPaint.strokeWidth = 1.25f
+        bgPaint.color = bokehColor
         for (i in 0 until activeBubbles) {
             val b = bubbles[i]
             if (b.zDepth < 0.18f && b.rowY > splitRow + 3 && b.rowY < floorRow - 2) {
                 val bx = (b.colX + pShiftCols * 1.25f) * cellWidthPx
-                val by = b.rowY * cellHeightPx + baselineOffsetPx
-                drawCharZeroAlloc(canvas, if (b.isBubble) 'O' else '°', bx, by, textPaint)
+                val by = b.rowY * cellHeightPx + baselineOffsetPx * 0.5f
+                val rad = (cellWidthPx * (if (b.isBubble) 0.44f else 0.22f)).coerceIn(2.2f, 7.5f)
+                if (b.isBubble) {
+                    canvas.drawCircle(bx, by, rad, bgPaint)
+                } else {
+                    canvas.drawCircleColor(bx, by, rad, bokehColor)
+                }
             }
         }
-        textPaint.textSize = baseTextSizePx
+        bgPaint.style = Paint.Style.FILL
         hasHighMotionActivity = highMotion
     }
 

@@ -535,6 +535,58 @@ internal class Gles2dBatcher {
         idxCount = io + 3
     }
 
+    /** Zero-overhead indexed 4-vert convex quad (clockwise or CCW: p0 -> p1 -> p2 -> p3). */
+    fun fillQuad(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float, colorArgb: Int) {
+        if ((colorArgb ushr 24) == 0) return
+        ensureCapacity(4, 6)
+        val col = packPremulRgba(colorArgb)
+        val base = vertCount
+        val va = vertArray
+        var o = base * strideInts
+        va[o] = f2i(tx(x0, y0)); va[o + 1] = f2i(ty(x0, y0)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = col; o += 6
+        va[o] = f2i(tx(x1, y1)); va[o + 1] = f2i(ty(x1, y1)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = col; o += 6
+        va[o] = f2i(tx(x2, y2)); va[o + 1] = f2i(ty(x2, y2)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = col; o += 6
+        va[o] = f2i(tx(x3, y3)); va[o + 1] = f2i(ty(x3, y3)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = col
+        vertCount = base + 4
+        val ia = idxArray
+        val io = idxCount
+        val v0 = base.toShort()
+        val v1 = (base + 1).toShort()
+        val v2 = (base + 2).toShort()
+        val v3 = (base + 3).toShort()
+        ia[io] = v0; ia[io + 1] = v1; ia[io + 2] = v2
+        ia[io + 3] = v0; ia[io + 4] = v2; ia[io + 5] = v3
+        idxCount = io + 6
+    }
+
+    /** GPU Gouraud per-vertex shaded 4-vert quad (0 extra draw calls for cylindrical 3D lighting!). */
+    fun fillQuadGrad(
+        x0: Float, y0: Float, c0: Int,
+        x1: Float, y1: Float, c1: Int,
+        x2: Float, y2: Float, c2: Int,
+        x3: Float, y3: Float, c3: Int
+    ) {
+        if (((c0 or c1 or c2 or c3) ushr 24) == 0) return
+        ensureCapacity(4, 6)
+        val base = vertCount
+        val va = vertArray
+        var o = base * strideInts
+        va[o] = f2i(tx(x0, y0)); va[o + 1] = f2i(ty(x0, y0)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = packPremulRgba(c0); o += 6
+        va[o] = f2i(tx(x1, y1)); va[o + 1] = f2i(ty(x1, y1)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = packPremulRgba(c1); o += 6
+        va[o] = f2i(tx(x2, y2)); va[o + 1] = f2i(ty(x2, y2)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = packPremulRgba(c2); o += 6
+        va[o] = f2i(tx(x3, y3)); va[o + 1] = f2i(ty(x3, y3)); va[o + 2] = 0; va[o + 3] = 0; va[o + 4] = 0; va[o + 5] = packPremulRgba(c3)
+        vertCount = base + 4
+        val ia = idxArray
+        val io = idxCount
+        val v0 = base.toShort()
+        val v1 = (base + 1).toShort()
+        val v2 = (base + 2).toShort()
+        val v3 = (base + 3).toShort()
+        ia[io] = v0; ia[io + 1] = v1; ia[io + 2] = v2
+        ia[io + 3] = v0; ia[io + 4] = v2; ia[io + 5] = v3
+        idxCount = io + 6
+    }
+
     fun strokeOval(left: Float, top: Float, right: Float, bottom: Float, strokeW: Float, colorArgb: Int, segs: Int = 14) {
         if ((colorArgb ushr 24) == 0) return
         val cx = (left + right) * 0.5f
