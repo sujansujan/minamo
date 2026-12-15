@@ -25,6 +25,8 @@ class OceanSceneRenderer {
     private val kelpLeftX = FloatArray(12)
     private val kelpRightX = FloatArray(12)
     private val kelpY = FloatArray(12)
+    private val wavePtsX = FloatArray(64)
+    private val wavePtsY = FloatArray(64)
 
     private fun solidTint(bg: Int, fg: Int, mix: Float, isTrueBlackOled: Boolean): Int {
         if (isTrueBlackOled) return 0xFF000000.toInt()
@@ -244,14 +246,27 @@ class OceanSceneRenderer {
         val tipLift = sin(flapPhase - 0.85f) * (hs * 0.46f) * glideMod
         val bodyBob = -shoulderLift * 0.24f
 
-        strokePaint.color = (birdColor and 0x00FFFFFF) or ((if (calmScrim) 135 else 205) shl 24)
-        strokePaint.strokeWidth = (spanPx * 0.055f).coerceIn(1.2f, 2.2f)
-
-        shapePath.rewind()
-        shapePath.moveTo(cx - hs, cy - tipLift)
-        shapePath.quadTo(cx - hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx, cy + bodyBob)
-        shapePath.quadTo(cx + hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx + hs, cy - tipLift)
-        canvas.drawPath(shapePath, strokePaint)
+        val col = (birdColor and 0x00FFFFFF) or ((if (calmScrim) 135 else 205) shl 24)
+        val w = (spanPx * 0.055f).coerceIn(1.2f, 2.2f)
+        if (canvas.isGlesBackend) {
+            val lTipX = cx - hs; val lTipY = cy - tipLift
+            val lShX = cx - hs * 0.50f; val lShY = cy - hs * 0.20f - shoulderLift * 0.80f
+            val rShX = cx + hs * 0.50f; val rShY = cy - hs * 0.20f - shoulderLift * 0.80f
+            val rTipX = cx + hs; val rTipY = cy - tipLift
+            val bY = cy + bodyBob
+            canvas.drawLineColor(lTipX, lTipY, lShX, lShY, w, col)
+            canvas.drawLineColor(lShX, lShY, cx, bY, w, col)
+            canvas.drawLineColor(cx, bY, rShX, rShY, w, col)
+            canvas.drawLineColor(rShX, rShY, rTipX, rTipY, w, col)
+        } else {
+            strokePaint.color = col
+            strokePaint.strokeWidth = w
+            shapePath.rewind()
+            shapePath.moveTo(cx - hs, cy - tipLift)
+            shapePath.quadTo(cx - hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx, cy + bodyBob)
+            shapePath.quadTo(cx + hs * 0.50f, cy - hs * 0.28f - shoulderLift, cx + hs, cy - tipLift)
+            canvas.drawPath(shapePath, strokePaint)
+        }
     }
 
     fun drawSailboat(
@@ -521,34 +536,60 @@ class OceanSceneRenderer {
         isTrueBlackOled: Boolean
     ) {
         if (cols < 4) return
-        shapePath.rewind()
         val ampPx = cellHeightPx * 0.42f
         val step = 2
-        var first = true
-        for (c in 0 until cols step step) {
-            val x = c * cellWidthPx
-            val ambient = sin(c * 0.42f + simTime * 2.3f) * 0.32f + cos(c * 0.23f - simTime * 1.4f) * 0.22f
-            val y = waterY - (ambient + waveHeight[c]) * ampPx
-            if (first) {
-                shapePath.moveTo(x, y)
-                first = false
-            } else {
-                shapePath.lineTo(x, y)
+        if (canvas.isGlesBackend) {
+            var count = 0
+            var c = 0
+            while (c < cols && count < wavePtsX.size - 1) {
+                val x = c * cellWidthPx
+                val ambient = sin(c * 0.42f + simTime * 2.3f) * 0.32f + cos(c * 0.23f - simTime * 1.4f) * 0.22f
+                wavePtsX[count] = x
+                wavePtsY[count] = waterY - (ambient + waveHeight[c]) * ampPx
+                count++
+                c += step
             }
-        }
-        val lastAmbient = sin((cols - 1) * 0.42f + simTime * 2.3f) * 0.32f + cos((cols - 1) * 0.23f - simTime * 1.4f) * 0.22f
-        shapePath.lineTo(canvas.width.toFloat(), waterY - (lastAmbient + waveHeight[cols - 1]) * ampPx)
+            val lastAmbient = sin((cols - 1) * 0.42f + simTime * 2.3f) * 0.32f + cos((cols - 1) * 0.23f - simTime * 1.4f) * 0.22f
+            wavePtsX[count] = canvas.width.toFloat()
+            wavePtsY[count] = waterY - (lastAmbient + waveHeight[cols - 1]) * ampPx
+            count++
 
-        // Soft foam meniscus glow band just under the wave line
-        if (!isTrueBlackOled) {
-            strokePaint.color = (meniscusColor and 0x00FFFFFF) or ((if (isLightSurface) 46 else 38) shl 24)
-            strokePaint.strokeWidth = 5.5f
+            if (!isTrueBlackOled) {
+                val glowCol = (meniscusColor and 0x00FFFFFF) or ((if (isLightSurface) 46 else 38) shl 24)
+                for (i in 0 until count - 1) {
+                    canvas.drawLineColor(wavePtsX[i], wavePtsY[i], wavePtsX[i + 1], wavePtsY[i + 1], 5.5f, glowCol)
+                }
+            }
+            val lineCol = (meniscusColor and 0x00FFFFFF) or (215 shl 24)
+            for (i in 0 until count - 1) {
+                canvas.drawLineColor(wavePtsX[i], wavePtsY[i], wavePtsX[i + 1], wavePtsY[i + 1], 1.7f, lineCol)
+            }
+        } else {
+            shapePath.rewind()
+            var first = true
+            for (c in 0 until cols step step) {
+                val x = c * cellWidthPx
+                val ambient = sin(c * 0.42f + simTime * 2.3f) * 0.32f + cos(c * 0.23f - simTime * 1.4f) * 0.22f
+                val y = waterY - (ambient + waveHeight[c]) * ampPx
+                if (first) {
+                    shapePath.moveTo(x, y)
+                    first = false
+                } else {
+                    shapePath.lineTo(x, y)
+                }
+            }
+            val lastAmbient = sin((cols - 1) * 0.42f + simTime * 2.3f) * 0.32f + cos((cols - 1) * 0.23f - simTime * 1.4f) * 0.22f
+            shapePath.lineTo(canvas.width.toFloat(), waterY - (lastAmbient + waveHeight[cols - 1]) * ampPx)
+
+            if (!isTrueBlackOled) {
+                strokePaint.color = (meniscusColor and 0x00FFFFFF) or ((if (isLightSurface) 46 else 38) shl 24)
+                strokePaint.strokeWidth = 5.5f
+                canvas.drawPath(shapePath, strokePaint)
+            }
+            strokePaint.color = (meniscusColor and 0x00FFFFFF) or (215 shl 24)
+            strokePaint.strokeWidth = 1.7f
             canvas.drawPath(shapePath, strokePaint)
         }
-        // Crisp luminous waterline hairline
-        strokePaint.color = (meniscusColor and 0x00FFFFFF) or (215 shl 24)
-        strokePaint.strokeWidth = 1.7f
-        canvas.drawPath(shapePath, strokePaint)
 
         // Delicate monospace '~' & '·' wave crest sparkles riding along the curve!
         val prevSize = textPaint.textSize
@@ -583,9 +624,10 @@ class OceanSceneRenderer {
     ) {
         val w = canvas.width.toFloat()
         val h = canvas.height.toFloat()
-        detailPath.rewind()
         val steps = 20
         val invSteps = 1f / steps.toFloat()
+        val isGles = canvas.isGlesBackend
+        if (!isGles) detailPath.rewind()
         for (i in 0..steps) {
             val frac = i * invSteps
             val x = frac * w
@@ -594,12 +636,14 @@ class OceanSceneRenderer {
             ridgeX[i] = x
             ridgeTopY[i] = y
             ridgeBotY[i] = h
-            if (i == 0) detailPath.moveTo(x, y) else detailPath.lineTo(x, y)
+            if (!isGles) {
+                if (i == 0) detailPath.moveTo(x, y) else detailPath.lineTo(x, y)
+            }
         }
 
         if (!isTrueBlackOled) {
             fillPaint.color = solidTint(waterBgDeep, ridgeColor, fillAlphaMix, false)
-            if (canvas.isGlesBackend) {
+            if (isGles) {
                 canvas.drawRibbonStrip(ridgeX, ridgeTopY, ridgeX, ridgeBotY, steps + 1, fillPaint)
             } else {
                 shapePath.rewind()
@@ -611,10 +655,17 @@ class OceanSceneRenderer {
             }
         }
 
-        // Delicate upper contour line only
-        strokePaint.color = (ridgeColor and 0x00FFFFFF) or ((fillAlphaMix * 320f).toInt().coerceIn(38, 120) shl 24)
-        strokePaint.strokeWidth = 1.2f
-        canvas.drawPath(detailPath, strokePaint)
+        // Delicate upper contour line only (direct GPU lines on GLES -> zero MinamoPath!)
+        val lineCol = (ridgeColor and 0x00FFFFFF) or ((fillAlphaMix * 320f).toInt().coerceIn(38, 120) shl 24)
+        if (isGles) {
+            for (i in 0 until steps) {
+                canvas.drawLineColor(ridgeX[i], ridgeTopY[i], ridgeX[i + 1], ridgeTopY[i + 1], 1.2f, lineCol)
+            }
+        } else {
+            strokePaint.color = lineCol
+            strokePaint.strokeWidth = 1.2f
+            canvas.drawPath(detailPath, strokePaint)
+        }
     }
 
     fun drawSunbeamRibbons(
@@ -635,21 +686,37 @@ class OceanSceneRenderer {
             isLightSurface -> 26
             else -> 20
         }
-        fillPaint.color = (sunRayColor and 0x00FFFFFF) or (rayAlpha shl 24)
+        val rayCol = (sunRayColor and 0x00FFFFFF) or (rayAlpha shl 24)
         val depth = (floorY - waterY) * 0.85f
         val slant = depth * 0.34f
-        shapePath.rewind()
-        for (r in 0 until rayCount) {
-            val topX = w * (0.14f + r * 0.24f) + sin(simTime * 0.35f + r * 1.4f) * (w * 0.025f)
-            val topW = w * (0.045f + (r % 2) * 0.018f)
-            val botW = topW * 1.85f
-            shapePath.moveTo(topX, waterY)
-            shapePath.lineTo(topX + topW, waterY)
-            shapePath.lineTo(topX + slant + botW, waterY + depth)
-            shapePath.lineTo(topX + slant, waterY + depth)
-            shapePath.close()
+        if (canvas.isGlesBackend) {
+            for (r in 0 until rayCount) {
+                val topX = w * (0.14f + r * 0.24f) + sin(simTime * 0.35f + r * 1.4f) * (w * 0.025f)
+                val topW = w * (0.045f + (r % 2) * 0.018f)
+                val botW = topW * 1.85f
+                canvas.drawQuadColor(
+                    topX, waterY,
+                    topX + topW, waterY,
+                    topX + slant + botW, waterY + depth,
+                    topX + slant, waterY + depth,
+                    rayCol
+                )
+            }
+        } else {
+            fillPaint.color = rayCol
+            shapePath.rewind()
+            for (r in 0 until rayCount) {
+                val topX = w * (0.14f + r * 0.24f) + sin(simTime * 0.35f + r * 1.4f) * (w * 0.025f)
+                val topW = w * (0.045f + (r % 2) * 0.018f)
+                val botW = topW * 1.85f
+                shapePath.moveTo(topX, waterY)
+                shapePath.lineTo(topX + topW, waterY)
+                shapePath.lineTo(topX + slant + botW, waterY + depth)
+                shapePath.lineTo(topX + slant, waterY + depth)
+                shapePath.close()
+            }
+            canvas.drawPath(shapePath, fillPaint)
         }
-        canvas.drawPath(shapePath, fillPaint)
     }
 
     fun drawSeabedPebbles(
@@ -705,25 +772,37 @@ class OceanSceneRenderer {
         waterBgDeep: Int,
         isTrueBlackOled: Boolean
     ) {
-        strokePaint.color = (coralColor and 0x00FFFFFF) or (205 shl 24)
-        strokePaint.strokeWidth = (heightPx * 0.085f).coerceIn(2.0f, 4.8f)
+        val col = (coralColor and 0x00FFFFFF) or (205 shl 24)
+        val branchW = (heightPx * 0.085f).coerceIn(2.0f, 4.8f)
+        strokePaint.color = col
+        strokePaint.strokeWidth = branchW
 
-        // Organic branching staghorn coral arms!
+        // Organic branching staghorn coral arms (direct 2-segment analytic Bezier on GLES -> zero MinamoPath!)
         val branches = 5
         for (b in 0 until branches) {
             val frac = (b / (branches - 1f)) - 0.5f
+            val sx = cx + frac * heightPx * 0.18f
+            val qx = cx + frac * heightPx * 0.55f
+            val qy = floorY - heightPx * 0.45f
             val tipX = cx + frac * heightPx * 1.15f
             val tipY = floorY - heightPx * (0.72f + (1f - kotlin.math.abs(frac) * 1.1f) * 0.35f)
-            shapePath.rewind()
-            shapePath.moveTo(cx + frac * heightPx * 0.18f, floorY)
-            shapePath.quadTo(cx + frac * heightPx * 0.55f, floorY - heightPx * 0.45f, tipX, tipY)
-            canvas.drawPath(shapePath, strokePaint)
+            if (canvas.isGlesBackend) {
+                val mx = 0.25f * sx + 0.5f * qx + 0.25f * tipX
+                val my = 0.25f * floorY + 0.5f * qy + 0.25f * tipY
+                canvas.drawLineColor(sx, floorY, mx, my, branchW, col)
+                canvas.drawLineColor(mx, my, tipX, tipY, branchW * 0.85f, col)
+            } else {
+                shapePath.rewind()
+                shapePath.moveTo(sx, floorY)
+                shapePath.quadTo(qx, qy, tipX, tipY)
+                canvas.drawPath(shapePath, strokePaint)
+            }
 
             // Secondary fork twig
             if (b % 2 == 0) {
                 val midX = (cx + tipX) * 0.52f
                 val midY = (floorY + tipY) * 0.52f
-                canvas.drawLine(midX, midY, midX + (if (frac >= 0f) 1 else -1) * heightPx * 0.22f, midY - heightPx * 0.24f, strokePaint)
+                canvas.drawLineColor(midX, midY, midX + (if (frac >= 0f) 1 else -1) * heightPx * 0.22f, midY - heightPx * 0.24f, branchW * 0.80f, col)
             }
         }
 
@@ -759,34 +838,53 @@ class OceanSceneRenderer {
         val baseW = heightPx * 0.65f
         val baseH = heightPx * 0.26f
 
-        // 7 swaying sinuous anemone tentacles!
-        strokePaint.strokeWidth = (heightPx * 0.065f).coerceIn(1.6f, 3.2f)
-        strokePaint.color = (anemoneColor and 0x00FFFFFF) or (205 shl 24)
-        fillPaint.color = (tipColor and 0x00FFFFFF) or (225 shl 24)
+        // 7 swaying sinuous anemone tentacles (direct analytic Bezier segments on GLES -> zero MinamoPath!)
+        val tentW = (heightPx * 0.065f).coerceIn(1.6f, 3.2f)
+        val tentCol = (anemoneColor and 0x00FFFFFF) or (205 shl 24)
+        val tipC = (tipColor and 0x00FFFFFF) or (225 shl 24)
+        strokePaint.strokeWidth = tentW
+        strokePaint.color = tentCol
+        fillPaint.color = tipC
 
         for (t in 0 until 7) {
             val frac = (t / 6f) - 0.5f
             val bx = cx + frac * baseW * 0.78f
+            val by = floorY - baseH * 0.5f
             val sway = (sin(simTime * 2.0f + t * 0.9f) + oceanCurrent * 0.45f) * (heightPx * 0.22f)
+            val qx = bx + sway * 0.5f
+            val qy = floorY - heightPx * 0.48f
             val tx = cx + frac * baseW * 1.45f + sway
             val ty = floorY - heightPx * (0.78f + (1f - kotlin.math.abs(frac)) * 0.28f)
-            shapePath.rewind()
-            shapePath.moveTo(bx, floorY - baseH * 0.5f)
-            shapePath.quadTo(bx + sway * 0.5f, floorY - heightPx * 0.48f, tx, ty)
-            canvas.drawPath(shapePath, strokePaint)
-            canvas.drawCircle(tx, ty, strokePaint.strokeWidth * 0.68f, fillPaint)
+            if (canvas.isGlesBackend) {
+                val mx = 0.25f * bx + 0.5f * qx + 0.25f * tx
+                val my = 0.25f * by + 0.5f * qy + 0.25f * ty
+                canvas.drawLineColor(bx, by, mx, my, tentW, tentCol)
+                canvas.drawLineColor(mx, my, tx, ty, tentW * 0.86f, tentCol)
+                canvas.drawCircleColor(tx, ty, tentW * 0.68f, tipC)
+            } else {
+                shapePath.rewind()
+                shapePath.moveTo(bx, by)
+                shapePath.quadTo(qx, qy, tx, ty)
+                canvas.drawPath(shapePath, strokePaint)
+                canvas.drawCircle(tx, ty, tentW * 0.68f, fillPaint)
+            }
         }
 
-        // Rounded fleshy anemone base cup
-        shapePath.rewind()
-        shapePath.moveTo(cx - baseW * 0.45f, floorY + 2f)
-        shapePath.quadTo(cx - baseW * 0.55f, floorY - baseH, cx, floorY - baseH)
-        shapePath.quadTo(cx + baseW * 0.55f, floorY - baseH, cx + baseW * 0.45f, floorY + 2f)
-        shapePath.close()
+        // Rounded fleshy anemone base cup (direct SDF oval on GLES -> zero ear-clipping!)
         fillPaint.color = solidTint(waterBgDeep, anemoneColor, 0.45f, isTrueBlackOled)
-        canvas.drawPath(shapePath, fillPaint)
         strokePaint.strokeWidth = 1.35f
-        canvas.drawPath(shapePath, strokePaint)
+        if (canvas.isGlesBackend) {
+            canvas.drawOval(cx - baseW * 0.52f, floorY - baseH, cx + baseW * 0.52f, floorY + baseH * 0.42f, fillPaint)
+            canvas.drawOval(cx - baseW * 0.52f, floorY - baseH, cx + baseW * 0.52f, floorY + baseH * 0.42f, strokePaint)
+        } else {
+            shapePath.rewind()
+            shapePath.moveTo(cx - baseW * 0.45f, floorY + 2f)
+            shapePath.quadTo(cx - baseW * 0.55f, floorY - baseH, cx, floorY - baseH)
+            shapePath.quadTo(cx + baseW * 0.55f, floorY - baseH, cx + baseW * 0.45f, floorY + 2f)
+            shapePath.close()
+            canvas.drawPath(shapePath, fillPaint)
+            canvas.drawPath(shapePath, strokePaint)
+        }
     }
 
     fun drawGiantClam(
@@ -967,21 +1065,26 @@ class OceanSceneRenderer {
             kelpY[i] = rootY - frac * heightPx
         }
 
-        shapePath.rewind()
-        shapePath.moveTo(kelpLeftX[0], kelpY[0])
-        for (i in 1..segs) shapePath.lineTo(kelpLeftX[i], kelpY[i])
-        for (i in segs downTo 0) shapePath.lineTo(kelpRightX[i], kelpY[i])
-        shapePath.close()
-
         fillPaint.color = solidTint(waterBgDeep, kelpColor, 0.36f, isTrueBlackOled)
+        val strokeCol = (kelpColor and 0x00FFFFFF) or (185 shl 24)
         if (canvas.isGlesBackend) {
             canvas.drawRibbonStrip(kelpLeftX, kelpY, kelpRightX, kelpY, segs + 1, fillPaint)
+            for (i in 0 until segs) {
+                canvas.drawLineColor(kelpLeftX[i], kelpY[i], kelpLeftX[i + 1], kelpY[i + 1], 1.25f, strokeCol)
+                canvas.drawLineColor(kelpRightX[i], kelpY[i], kelpRightX[i + 1], kelpY[i + 1], 1.25f, strokeCol)
+            }
+            canvas.drawLineColor(kelpLeftX[segs], kelpY[segs], kelpRightX[segs], kelpY[segs], 1.25f, strokeCol)
         } else {
+            shapePath.rewind()
+            shapePath.moveTo(kelpLeftX[0], kelpY[0])
+            for (i in 1..segs) shapePath.lineTo(kelpLeftX[i], kelpY[i])
+            for (i in segs downTo 0) shapePath.lineTo(kelpRightX[i], kelpY[i])
+            shapePath.close()
             canvas.drawPath(shapePath, fillPaint)
+            strokePaint.color = strokeCol
+            strokePaint.strokeWidth = 1.25f
+            canvas.drawPath(shapePath, strokePaint)
         }
-        strokePaint.color = (kelpColor and 0x00FFFFFF) or (185 shl 24)
-        strokePaint.strokeWidth = 1.25f
-        canvas.drawPath(shapePath, strokePaint)
 
         // Delicate monospace '~' leaf texture along the swaying kelp ribbon (reuses precomputed sway!)
         val prevSize = textPaint.textSize
@@ -1055,7 +1158,8 @@ class OceanSceneRenderer {
             val freq = 3.8f + layer * 1.4f
 
             val invSegs = 1f / segs.toFloat()
-            detailPath.rewind()
+            val isGles = canvas.isGlesBackend
+            if (!isGles) detailPath.rewind()
             for (i in 0..segs) {
                 val frac = i * invSegs
                 val x = frac * w
@@ -1067,12 +1171,14 @@ class OceanSceneRenderer {
                 ridgeX[i] = x
                 ridgeTopY[i] = topY
                 ridgeBotY[i] = botY
-                if (i == 0) detailPath.moveTo(x, topY) else detailPath.lineTo(x, topY)
+                if (!isGles) {
+                    if (i == 0) detailPath.moveTo(x, topY) else detailPath.lineTo(x, topY)
+                }
             }
             if (!isTrueBlackOled) {
                 val fillAlpha = if (calmScrim) 18 else (32 - layer * 5).coerceAtLeast(16)
                 fillPaint.color = (col and 0x00FFFFFF) or (fillAlpha shl 24)
-                if (canvas.isGlesBackend) {
+                if (isGles) {
                     canvas.drawRibbonStrip(ridgeX, ridgeTopY, ridgeX, ridgeBotY, segs + 1, fillPaint)
                 } else {
                     shapePath.rewind()
@@ -1084,11 +1190,18 @@ class OceanSceneRenderer {
                 }
             }
 
-            // Luminous flowing upper aurora edge + delicate ASCII shimmer
+            // Luminous flowing upper aurora edge (direct GPU lines on GLES -> zero MinamoPath!)
             val lineAlpha = if (calmScrim) 70 else 135
-            strokePaint.color = (col and 0x00FFFFFF) or (lineAlpha shl 24)
-            strokePaint.strokeWidth = 1.4f
-            canvas.drawPath(detailPath, strokePaint)
+            val lineCol = (col and 0x00FFFFFF) or (lineAlpha shl 24)
+            if (isGles) {
+                for (i in 0 until segs) {
+                    canvas.drawLineColor(ridgeX[i], ridgeTopY[i], ridgeX[i + 1], ridgeTopY[i + 1], 1.4f, lineCol)
+                }
+            } else {
+                strokePaint.color = lineCol
+                strokePaint.strokeWidth = 1.4f
+                canvas.drawPath(detailPath, strokePaint)
+            }
 
             if (layer == 0 && !isBatterySaver) {
                 val prevSize = textPaint.textSize

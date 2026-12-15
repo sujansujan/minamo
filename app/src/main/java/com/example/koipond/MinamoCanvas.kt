@@ -218,6 +218,7 @@ class MinamoCanvas {
 
     private var swCanvas: Canvas? = null
     private var gles: Gles2dBatcher? = null
+    private var gles3dRef: Gles3dRenderer? = null
     private var glesW = 1080
     private var glesH = 2400
 
@@ -242,16 +243,24 @@ class MinamoCanvas {
     val isGlesBackend: Boolean
         get() = gles != null
 
+    internal val glesBatcher: Gles2dBatcher?
+        get() = gles
+
+    internal val gles3d: Gles3dRenderer?
+        get() = gles3dRef
+
     val isHardwareAccelerated: Boolean
         get() = if (gles != null) false else (swCanvas?.isHardwareAccelerated == true)
 
     fun bindCanvas(canvas: Canvas) {
         swCanvas = canvas
         gles = null
+        gles3dRef = null
     }
 
-    internal fun bindGles(batcher: Gles2dBatcher, w: Int, h: Int) {
+    internal fun bindGles(batcher: Gles2dBatcher, renderer3d: Gles3dRenderer? = null, w: Int, h: Int) {
         gles = batcher
+        gles3dRef = renderer3d
         swCanvas = null
         glesW = w.coerceAtLeast(1)
         glesH = h.coerceAtLeast(1)
@@ -698,7 +707,17 @@ class MinamoCanvas {
             val texId = resolveStaticTex(g, bitmap)
             if (texId != 0) {
                 val isOpaqueFull = (bitmap.config == Bitmap.Config.RGB_565 && !bitmap.hasAlpha())
-                g.drawTexturedQuad(texId, dst.left, dst.top, dst.right, dst.bottom, opaqueFastPath = isOpaqueFull)
+                if (src != null && bitmap.width > 0 && bitmap.height > 0) {
+                    val invW = 1f / bitmap.width.toFloat()
+                    val invH = 1f / bitmap.height.toFloat()
+                    g.drawTexturedQuad(
+                        texId, dst.left, dst.top, dst.right, dst.bottom,
+                        src.left * invW, src.top * invH, src.right * invW, src.bottom * invH,
+                        opaqueFastPath = isOpaqueFull
+                    )
+                } else {
+                    g.drawTexturedQuad(texId, dst.left, dst.top, dst.right, dst.bottom, opaqueFastPath = isOpaqueFull)
+                }
             }
         } else {
             swCanvas?.drawBitmap(bitmap, src, dst, paint)

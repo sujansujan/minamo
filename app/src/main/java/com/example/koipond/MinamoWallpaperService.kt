@@ -48,6 +48,19 @@ import kotlin.math.hypot
 open class MinamoWallpaperService : WallpaperService() {
 
     private val activeEngines = CopyOnWriteArraySet<MinamoWallpaperEngine>()
+    @Volatile
+    private var cachedNightMode = true
+
+    override fun onCreate() {
+        super.onCreate()
+        cachedNightMode = isSystemNightMode()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        cachedNightMode = (newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
 
     override fun onCreateEngine(): Engine = MinamoWallpaperEngine(ENGINE_ID_GEN.incrementAndGet())
 
@@ -103,10 +116,12 @@ open class MinamoWallpaperService : WallpaperService() {
         private var renderHandler: Handler? = null
         private var renderChoreographer: Choreographer? = null
 
-        // Pure OpenGL ES 2.0 Direct Vector/SDF GPU Engine (ZERO HardwareRenderer/RenderThread/texSubImage2D!)
+        // Pure OpenGL ES 2.0 Direct Vector/SDF + GPU-Native 3D Mesh Skinning Engine (ZERO RenderThread!)
         private val glesHost = MinamoGlesHost()
         private val glesBatcher = Gles2dBatcher()
+        private val gles3d = Gles3dRenderer()
         private val glesCanvas = MinamoCanvas()
+        private val damageRect = IntArray(4)
         private var lastGlesBiome: SceneBiome? = null
         private var lastHintedFps = -1
 
@@ -283,9 +298,11 @@ open class MinamoWallpaperService : WallpaperService() {
         private fun destroyGlesLocked() {
             glesHost.destroy {
                 glesCanvas.releaseGlTextures(glesBatcher)
+                gles3d.releaseGlResources()
                 glesBatcher.releaseGlResources()
             }
             glesCanvas.releaseGlTextures(glesBatcher)
+            gles3d.releaseGlResources()
             glesBatcher.releaseGlResources()
             lastGlesBiome = null
         }
@@ -378,7 +395,7 @@ open class MinamoWallpaperService : WallpaperService() {
             val dt = smoothedDt
             lastDrawnFrameNs = frameTimeNanos
 
-            val systemDark = this@MinamoWallpaperService.isSystemNightMode()
+            val systemDark = cachedNightMode
             val px = (scrollOffsetX - 0.5f) * 1.2f + tiltSensor.tiltX * 0.65f
             val py = tiltSensor.tiltY * 0.65f
 
@@ -394,6 +411,7 @@ open class MinamoWallpaperService : WallpaperService() {
                     releaseFrameBufferLocked()
                 }
                 if (glesHost.ensureReady(holder.surface) && glesBatcher.ensureGlInitialized()) {
+                    gles3d.ensureGlInitialized()
                     if (lastGlesBiome != null && lastGlesBiome != cfg.sceneBiome) {
                         glesCanvas.releaseGlTextures(glesBatcher)
                     }
@@ -402,8 +420,9 @@ open class MinamoWallpaperService : WallpaperService() {
                         computeRenderDimensions(sw, sh, effectiveEco)
                         simulation.configureGrid(sw, sh, cfg.gridDensity, cfg.waterlinePercent)
                     }
-                    glesBatcher.beginFrame(sw, sh, 0xFF000000.toInt())
-                    glesCanvas.bindGles(glesBatcher, sw, sh)
+                    glesBatcher.beginFrame(sw, sh, 0xFF000000.toInt(), clearDepth = glesHost.hasDepthBuffer)
+                    gles3d.beginFrame(sw.toFloat(), sh.toFloat(), glesHost.hasDepthBuffer)
+                    glesCanvas.bindGles(glesBatcher, gles3d, sw, sh)
                     simulation.updateAndRender(
                         canvas = glesCanvas,
                         dt = dt,
@@ -417,7 +436,12 @@ open class MinamoWallpaperService : WallpaperService() {
                         isCharging = isDeviceCharging
                     )
                     glesBatcher.endFrame()
-                    if (glesHost.swapBuffers()) {
+                    val swapped = if (simulation.tryFillDamageRect(sw, sh, damageRect)) {
+                        glesHost.swapBuffers(damageRect[0], damageRect[1], damageRect[2], damageRect[3])
+                    } else {
+                        glesHost.swapBuffers()
+                    }
+                    if (swapped) {
                         renderedViaGles = true
                     } else {
                         destroyGlesLocked()
@@ -471,9 +495,9 @@ open class MinamoWallpaperService : WallpaperService() {
             if (isRenderArmed.get() && shouldRenderNow()) {
                 val workDurationMs = (SystemClock.elapsedRealtimeNanos() - frameTimeNanos) / 1_000_000L
                 val sleepDelayMs = when {
-                    targetFps >= 60 -> (11L - workDurationMs).coerceAtLeast(0L) // skips wasted 8.3ms half-frame on 120Hz panels
-                    targetFps >= 30 -> (26L - workDurationMs).coerceAtLeast(0L)
-                    else -> (43L - workDurationMs).coerceAtLeast(0L)
+                    targetFps >= 60 -> (13L - workDurationMs).coerceAtLeast(0L) // lands squarely on 16.6ms VSync (0 bounce wakeups!)
+                    targetFps >= 30 -> (29L - workDurationMs).coerceAtLeast(0L) // lands squarely on 33.3ms VSync (0 bounce wakeups!)
+                    else -> (46L - workDurationMs).coerceAtLeast(0L)            // lands squarely on 50.0ms VSync (0 bounce wakeups!)
                 }
                 val ch = renderChoreographer
                 if (ch != null) {

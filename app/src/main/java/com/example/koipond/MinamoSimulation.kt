@@ -49,15 +49,15 @@ enum class AsciiFishSpecies(
     CLOWNFISH(3, "clownfish", true, 0, 3, 4.5f, 1.9f, 0.058f, 0.44f, BodyPlan.REEF_OVAL, MarkingStyle.CLOWN_BANDS),
     BLUE_TANG(4, "regal tang", true, 1, 2, 5.4f, 1.8f, 0.074f, 0.48f, BodyPlan.REEF_OVAL, MarkingStyle.TANG_MASK),
     MOORISH_IDOL(5, "moorish idol", true, 2, 3, 4.3f, 1.7f, 0.072f, 0.72f, BodyPlan.REEF_TALL, MarkingStyle.IDOL_BANDS),
-    YELLOWFIN_TUNA(6, "yellowfin tuna", true, 1, 2, 7.2f, 1.35f, 0.112f, 0.32f, BodyPlan.PELAGIC_FAST, MarkingStyle.NONE),
+    YELLOWFIN_TUNA(6, "yellowfin tuna", true, 1, 2, 7.2f, 1.35f, 0.118f, 0.34f, BodyPlan.TUNA, MarkingStyle.NONE),
     PUFFERFISH(7, "spotted puffer", true, 2, 0, 3.2f, 2.0f, 0.060f, 0.62f, BodyPlan.PUFFER, MarkingStyle.SPOTS),
     EMPEROR_ANGEL(8, "emperor angel", true, 4, 2, 4.2f, 1.6f, 0.080f, 0.62f, BodyPlan.REEF_TALL, MarkingStyle.ANGEL_STRIPES),
     LIONFISH(9, "reef lionfish", true, 0, 4, 3.4f, 1.5f, 0.078f, 0.56f, BodyPlan.LIONFISH, MarkingStyle.CLOWN_BANDS),
-    SEA_TURTLE(10, "green sea turtle", true, 1, 2, 3.5f, 1.0f, 0.118f, 0.46f, BodyPlan.TURTLE, MarkingStyle.TURTLE_SCUTES),
-    EAGLE_RAY(11, "spotted eagle ray", true, 3, 1, 4.8f, 1.15f, 0.130f, 0.48f, BodyPlan.RAY, MarkingStyle.SPOTS),
+    SEA_TURTLE(10, "green sea turtle", true, 1, 2, 3.5f, 1.0f, 0.124f, 0.48f, BodyPlan.TURTLE, MarkingStyle.TURTLE_SCUTES),
+    EAGLE_RAY(11, "spotted eagle ray", true, 3, 1, 4.8f, 1.15f, 0.138f, 0.48f, BodyPlan.RAY, MarkingStyle.SPOTS),
     MANDARIN(12, "mandarin dragonet", true, 4, 1, 4.1f, 1.8f, 0.056f, 0.42f, BodyPlan.REEF_OVAL, MarkingStyle.MANDARIN_SWIRL),
     KOHAKU_KOI(13, "kohaku koi", true, 3, 0, 4.2f, 1.45f, 0.088f, 0.36f, BodyPlan.REEF_OVAL, MarkingStyle.KOI_PATCHES),
-    MAHI_MAHI(14, "golden dorado", true, 2, 1, 6.2f, 1.5f, 0.105f, 0.36f, BodyPlan.PELAGIC_FAST, MarkingStyle.TANG_MASK);
+    MAHI_MAHI(14, "golden dorado", true, 2, 1, 6.2f, 1.5f, 0.114f, 0.34f, BodyPlan.MAHI_MAHI, MarkingStyle.NONE);
 
     companion object {
         val heroPool = arrayOf(
@@ -89,12 +89,12 @@ enum class OceanVisitorSpecies(
     val bodyPlan: BodyPlan,
     val marking: MarkingStyle
 ) {
-    HUMPBACK_WHALE(0, "humpback whale", 3.4f, 1, 3, 0.34f, 0.58f, false, true, 1, 0.460f, 0.26f, BodyPlan.WHALE, MarkingStyle.NONE),
-    ORCA(1, "orca whale", 5.2f, 1, 3, 0.24f, 0.52f, false, true, 1, 0.330f, 0.28f, BodyPlan.ORCA, MarkingStyle.NONE),
-    DOLPHIN_POD(2, "bottlenose dolphin pod", 9.6f, 1, 3, 0.16f, 0.38f, true, false, 3, 0.195f, 0.30f, BodyPlan.DOLPHIN, MarkingStyle.NONE),
-    WHALE_SHARK(3, "whale shark", 3.8f, 1, 2, 0.30f, 0.56f, false, false, 1, 0.380f, 0.26f, BodyPlan.SHARK, MarkingStyle.SPOTS),
-    GIANT_MANTA(4, "giant oceanic manta", 4.5f, 3, 1, 0.22f, 0.54f, false, false, 2, 0.265f, 0.48f, BodyPlan.RAY, MarkingStyle.NONE),
-    DEEP_SQUID(5, "glowing giant squid", 5.0f, 4, 1, 0.28f, 0.58f, false, false, 1, 0.205f, 0.28f, BodyPlan.SQUID, MarkingStyle.NONE)
+    HUMPBACK_WHALE(0, "humpback whale", 3.4f, 1, 3, 0.34f, 0.58f, false, true, 1, 0.480f, 0.27f, BodyPlan.WHALE, MarkingStyle.NONE),
+    ORCA(1, "orca whale", 5.2f, 1, 3, 0.24f, 0.52f, false, true, 1, 0.350f, 0.28f, BodyPlan.ORCA, MarkingStyle.NONE),
+    DOLPHIN_POD(2, "bottlenose dolphin pod", 9.6f, 1, 3, 0.16f, 0.38f, true, false, 3, 0.210f, 0.29f, BodyPlan.DOLPHIN, MarkingStyle.NONE),
+    WHALE_SHARK(3, "whale shark", 3.8f, 1, 2, 0.30f, 0.56f, false, false, 1, 0.400f, 0.26f, BodyPlan.WHALE_SHARK, MarkingStyle.SPOTS),
+    GIANT_MANTA(4, "giant oceanic manta", 4.5f, 3, 1, 0.22f, 0.54f, false, false, 2, 0.285f, 0.48f, BodyPlan.RAY, MarkingStyle.NONE),
+    DEEP_SQUID(5, "glowing giant squid", 5.0f, 4, 1, 0.28f, 0.58f, false, false, 1, 0.235f, 0.26f, BodyPlan.SQUID, MarkingStyle.NONE)
 }
 
 class OceanVisitorMember(
@@ -132,10 +132,10 @@ enum class PredatorSpecies(
     val bodyPlan: BodyPlan,
     val marking: MarkingStyle
 ) {
-    BARRACUDA_PIKE(0, "barracuda", 11.2f, 0.140f, 0.22f, BodyPlan.PELAGIC_FAST, MarkingStyle.NONE),
-    REEF_SHARK(1, "reef shark", 10.6f, 0.165f, 0.26f, BodyPlan.SHARK, MarkingStyle.NONE),
-    SWORDFISH(2, "marlin swordfish", 12.0f, 0.160f, 0.24f, BodyPlan.SWORDFISH, MarkingStyle.NONE),
-    ELECTRIC_MORAY(3, "moray eel", 9.8f, 0.152f, 0.18f, BodyPlan.EEL, MarkingStyle.SPOTS)
+    BARRACUDA_PIKE(0, "barracuda", 11.2f, 0.172f, 0.175f, BodyPlan.BARRACUDA, MarkingStyle.NONE),
+    REEF_SHARK(1, "reef shark", 10.6f, 0.192f, 0.25f, BodyPlan.SHARK, MarkingStyle.NONE),
+    SWORDFISH(2, "marlin swordfish", 12.0f, 0.188f, 0.23f, BodyPlan.SWORDFISH, MarkingStyle.NONE),
+    ELECTRIC_MORAY(3, "moray eel", 9.8f, 0.182f, 0.165f, BodyPlan.EEL, MarkingStyle.SPOTS)
 }
 
 enum class BottomFeederSpecies(
@@ -197,9 +197,9 @@ enum class LegendarySpecies(
     val bodyPlan: BodyPlan,
     val marking: MarkingStyle
 ) {
-    DRAGON_KOI(0, "ryujin sea dragon", 3.8f, 0.162f, 0.34f, BodyPlan.REEF_OVAL, MarkingStyle.KOI_PATCHES),
-    GIANT_OARFISH(1, "regal oarfish", 4.2f, 0.205f, 0.16f, BodyPlan.EEL, MarkingStyle.NONE),
-    ANCIENT_COELACANTH(2, "living coelacanth", 3.2f, 0.148f, 0.38f, BodyPlan.SHARK, MarkingStyle.SPOTS)
+    DRAGON_KOI(0, "ryujin sea dragon", 3.8f, 0.168f, 0.34f, BodyPlan.REEF_OVAL, MarkingStyle.KOI_PATCHES),
+    GIANT_OARFISH(1, "regal oarfish", 4.2f, 0.225f, 0.15f, BodyPlan.EEL, MarkingStyle.NONE),
+    ANCIENT_COELACANTH(2, "living coelacanth", 3.2f, 0.162f, 0.36f, BodyPlan.COELACANTH, MarkingStyle.SPOTS)
 }
 
 class LegendaryAgent(
@@ -1165,6 +1165,16 @@ class MinamoSimulation {
         )
     }
 
+    private var cachedPalSnapshot: TimeOfDayPalette.TimeSnapshot? = null
+    private var cachedPalSimTime = -999f
+    private var cachedPalKey = 0
+
+    fun tryFillDamageRect(screenW: Int, screenH: Int, outRect: IntArray): Boolean {
+        return lastSceneBiome == SceneBiome.AQUARIUM &&
+            aquariumEngineLazy.isInitialized() &&
+            aquariumEngine.tryFillStaticRoomDamageRect(screenW, screenH, outRect)
+    }
+
     fun updateAndRender(
         canvas: MinamoCanvas,
         dt: Float,
@@ -1182,6 +1192,7 @@ class MinamoSimulation {
         simTime += clampedDt
         if (simTime >= 86400f) {
             simTime -= 86400f
+            cachedPalSimTime = -999f
         }
 
         if (canvas.width > 0 && canvas.height > 0) {
@@ -1192,13 +1203,27 @@ class MinamoSimulation {
             }
         }
 
-        val snapshot = TimeOfDayPalette.resolve(
-            mode = config.timeCycleMode,
-            family = config.paletteFamily,
-            themeMode = config.themeMode,
-            isSystemDark = isSystemDark,
-            overrideHour = previewHourOverride
-        )
+        // Cache TimeOfDayPalette snapshot (eliminates 30-60 Calendar + TimeSnapshot allocations/sec!)
+        val palKey = ((config.timeCycleMode.ordinal * 31 + config.paletteFamily.ordinal) * 31 +
+            config.themeMode.ordinal) * 2 + (if (isSystemDark) 1 else 0)
+        val cachedSnap = cachedPalSnapshot
+        val snapshot = if (previewHourOverride == null && cachedSnap != null && cachedPalKey == palKey && (simTime - cachedPalSimTime) < 4.0f) {
+            cachedSnap
+        } else {
+            val fresh = TimeOfDayPalette.resolve(
+                mode = config.timeCycleMode,
+                family = config.paletteFamily,
+                themeMode = config.themeMode,
+                isSystemDark = isSystemDark,
+                overrideHour = previewHourOverride
+            )
+            if (previewHourOverride == null) {
+                cachedPalSnapshot = fresh
+                cachedPalKey = palKey
+                cachedPalSimTime = simTime
+            }
+            fresh
+        }
         lastResolvedSnapshot = snapshot
         val prevBiome = lastSceneBiome
         lastSceneBiome = config.sceneBiome
@@ -2800,6 +2825,23 @@ class MinamoSimulation {
                         }
                     }
 
+                    // Authentic species-harmonized colors for large Hero Fish (Tuna, Mahi-Mahi, Sea Turtle, Eagle Ray)
+                    val moodTint = if (snapshot.isNight) pal.waterBgTop else pal.fishAqua
+                    val heroBodyCol = when (f.species) {
+                        AsciiFishSpecies.YELLOWFIN_TUNA -> TimeOfDayPalette.lerpColor(0xFF284F78.toInt(), moodTint, 0.16f)
+                        AsciiFishSpecies.MAHI_MAHI -> TimeOfDayPalette.lerpColor(0xFF229986.toInt(), pal.fishAqua, 0.18f)
+                        AsciiFishSpecies.SEA_TURTLE -> TimeOfDayPalette.lerpColor(0xFF567448.toInt(), moodTint, 0.15f)
+                        AsciiFishSpecies.EAGLE_RAY -> TimeOfDayPalette.lerpColor(0xFF253B5E.toInt(), moodTint, 0.16f)
+                        else -> resolveRoleColor(f.species.primaryRole)
+                    }
+                    val heroAccentCol = when {
+                        f.isElderCrown -> pal.fishGold
+                        f.species == AsciiFishSpecies.YELLOWFIN_TUNA -> 0xFFF5CA38.toInt()
+                        f.species == AsciiFishSpecies.MAHI_MAHI -> 0xFFF2CC4A.toInt()
+                        f.species == AsciiFishSpecies.SEA_TURTLE -> TimeOfDayPalette.lerpColor(0xFF6B8A5B.toInt(), pal.fishGold, 0.16f)
+                        f.species == AsciiFishSpecies.EAGLE_RAY -> 0xFFE8F4FC.toInt()
+                        else -> resolveRoleColor(f.species.finAccentRole)
+                    }
                     drawMarineCreature(
                         colFloat = drawCol,
                         rowFloat = parallaxDrawRow,
@@ -2807,8 +2849,8 @@ class MinamoSimulation {
                         aspectRatio = f.species.aspectRatio,
                         plan = f.species.bodyPlan,
                         marking = f.species.marking,
-                        bodyColor = resolveRoleColor(f.species.primaryRole),
-                        accentColor = if (f.isElderCrown) pal.fishGold else resolveRoleColor(f.species.finAccentRole),
+                        bodyColor = heroBodyCol,
+                        accentColor = heroAccentCol,
                         eyeColor = pal.fishFoam,
                         zDepth = effectiveZ,
                         inSunbeamShaft = inBeam,
@@ -2860,9 +2902,27 @@ class MinamoSimulation {
                         }
                     }
 
+                    // Authentic harmonized species colors for Ocean Megafauna (Whale, Orca, Dolphin, Whale Shark, Manta, Giant Squid)
+                    val vMood = if (snapshot.isNight) pal.waterBgTop else pal.fishAqua
+                    val vBodyCol = when (sp) {
+                        OceanVisitorSpecies.HUMPBACK_WHALE -> TimeOfDayPalette.lerpColor(0xFF2B4158.toInt(), vMood, 0.16f)
+                        OceanVisitorSpecies.ORCA -> TimeOfDayPalette.lerpColor(0xFF141D26.toInt(), vMood, 0.08f)
+                        OceanVisitorSpecies.DOLPHIN_POD -> TimeOfDayPalette.lerpColor(0xFF567994.toInt(), vMood, 0.18f)
+                        OceanVisitorSpecies.WHALE_SHARK -> TimeOfDayPalette.lerpColor(0xFF264561.toInt(), vMood, 0.16f)
+                        OceanVisitorSpecies.GIANT_MANTA -> TimeOfDayPalette.lerpColor(0xFF213244.toInt(), vMood, 0.15f)
+                        OceanVisitorSpecies.DEEP_SQUID -> TimeOfDayPalette.lerpColor(0xFFA63A64.toInt(), pal.fishRose, 0.24f)
+                    }
+                    val vAccentCol = when (sp) {
+                        OceanVisitorSpecies.HUMPBACK_WHALE -> TimeOfDayPalette.lerpColor(0xFFD6E3EC.toInt(), pal.fishFoam, 0.25f)
+                        OceanVisitorSpecies.ORCA -> 0xFFF2F7FC.toInt()
+                        OceanVisitorSpecies.DOLPHIN_POD -> TimeOfDayPalette.lerpColor(0xFFD5E3EC.toInt(), pal.fishFoam, 0.28f)
+                        OceanVisitorSpecies.WHALE_SHARK -> TimeOfDayPalette.lerpColor(0xFFEAF5FC.toInt(), pal.fishFoam, 0.22f)
+                        OceanVisitorSpecies.GIANT_MANTA -> TimeOfDayPalette.lerpColor(0xFFE4F0F8.toInt(), pal.fishFoam, 0.25f)
+                        OceanVisitorSpecies.DEEP_SQUID -> TimeOfDayPalette.lerpColor(0xFF6CE8FF.toInt(), pal.fishAqua, 0.30f)
+                    }
                     // Subtle 3D yaw angle when drifting gently closer/deeper
                     val vSinYaw = (mem.vz * 12f).coerceIn(-0.45f, 0.45f)
-                    val vCosYaw = if (vFacingRight) 0.92f else -0.92f
+                    val vCosYaw = if (vFacingRight) sqrt((1f - vSinYaw * vSinYaw).coerceAtLeast(0.2f)) else -sqrt((1f - vSinYaw * vSinYaw).coerceAtLeast(0.2f))
                     drawMarineCreature(
                         colFloat = vDrawCol,
                         rowFloat = vDrawRow,
@@ -2870,9 +2930,9 @@ class MinamoSimulation {
                         aspectRatio = sp.aspectRatio,
                         plan = sp.bodyPlan,
                         marking = sp.marking,
-                        bodyColor = resolveRoleColor(sp.bodyRole),
-                        accentColor = resolveRoleColor(sp.accentRole),
-                        eyeColor = pal.fishFoam,
+                        bodyColor = vBodyCol,
+                        accentColor = vAccentCol,
+                        eyeColor = if (sp == OceanVisitorSpecies.DEEP_SQUID) 0xFF8CF6FF.toInt() else pal.fishFoam,
                         zDepth = mem.zDepth,
                         facingRight = vFacingRight,
                         cosYaw = vCosYaw,
@@ -2954,6 +3014,16 @@ class MinamoSimulation {
                         )
                     }
 
+                    val legBodyCol = when (legendary.species) {
+                        LegendarySpecies.GIANT_OARFISH -> TimeOfDayPalette.lerpColor(0xFFD6E4F0.toInt(), pal.fishFoam, 0.25f)
+                        LegendarySpecies.ANCIENT_COELACANTH -> TimeOfDayPalette.lerpColor(0xFF335272.toInt(), pal.fishAqua, 0.16f)
+                        LegendarySpecies.DRAGON_KOI -> pal.fishGold
+                    }
+                    val legAccentCol = when (legendary.species) {
+                        LegendarySpecies.GIANT_OARFISH -> 0xFFE63B4B.toInt()
+                        LegendarySpecies.ANCIENT_COELACANTH -> TimeOfDayPalette.lerpColor(0xFFD8E8F4.toInt(), pal.fishFoam, 0.25f)
+                        LegendarySpecies.DRAGON_KOI -> pal.fishCoral
+                    }
                     drawMarineCreature(
                         colFloat = legDrawCol,
                         rowFloat = legDrawRow,
@@ -2961,8 +3031,8 @@ class MinamoSimulation {
                         aspectRatio = legendary.species.aspectRatio,
                         plan = legendary.species.bodyPlan,
                         marking = legendary.species.marking,
-                        bodyColor = pal.fishGold,
-                        accentColor = pal.fishCoral,
+                        bodyColor = legBodyCol,
+                        accentColor = legAccentCol,
                         eyeColor = pal.fishFoam,
                         zDepth = legendary.zDepth,
                         inSunbeamShaft = true,
@@ -2997,22 +3067,34 @@ class MinamoSimulation {
                         )
                     }
 
-                    val predBodyColor = when {
-                        predator.chompTimer > 0f -> pal.bloodCore
-                        predator.stalkTimer > 0f -> TimeOfDayPalette.lerpColor(pal.fishDimBg, pal.fishCoral, 0.35f)
-                        else -> pal.fishCoral
+                    // Authentic harmonized species colors for Predators (Reef Shark, Blue Marlin, Great Barracuda, Green Moray Eel)
+                    val pMood = if (snapshot.isNight) pal.waterBgTop else pal.fishAqua
+                    val predBaseBody = when (predator.species) {
+                        PredatorSpecies.REEF_SHARK -> TimeOfDayPalette.lerpColor(0xFF597082.toInt(), pMood, 0.15f)
+                        PredatorSpecies.SWORDFISH -> TimeOfDayPalette.lerpColor(0xFF215291.toInt(), pMood, 0.16f)
+                        PredatorSpecies.BARRACUDA_PIKE -> TimeOfDayPalette.lerpColor(0xFF839AA9.toInt(), pMood, 0.14f)
+                        PredatorSpecies.ELECTRIC_MORAY -> TimeOfDayPalette.lerpColor(0xFF3E6F49.toInt(), pMood, 0.14f)
+                    }
+                    val predBodyColor = if (predator.stalkTimer > 0f) {
+                        TimeOfDayPalette.lerpColor(predBaseBody, pal.waterBgDeep, 0.24f)
+                    } else {
+                        predBaseBody
+                    }
+                    val predAccentColor = when (predator.species) {
+                        PredatorSpecies.REEF_SHARK -> 0xFF1A2530.toInt()      // Crisp blacktip fin accents
+                        PredatorSpecies.SWORDFISH -> 0xFF3373D6.toInt()       // Electric royal sapphire sail fin
+                        PredatorSpecies.BARRACUDA_PIKE -> 0xFF2A3D4D.toInt()  // Dark gunmetal chevron bars & fins
+                        PredatorSpecies.ELECTRIC_MORAY -> 0xFFB5D854.toInt()  // Vibrant chartreuse-lime dorsal crest
+                    }
+                    val predEyeColor = when (predator.species) {
+                        PredatorSpecies.ELECTRIC_MORAY -> 0xFFFFDA48.toInt()
+                        PredatorSpecies.BARRACUDA_PIKE -> 0xFFF2D45C.toInt()
+                        else -> pal.fishFoam
                     }
                     val predFacingRight = predator.vxDir >= 0f
-                    val predHeadingCos = when {
-                        abs(predator.vz) > 0.22f -> if (predFacingRight) 0.25f else -0.25f
-                        predFacingRight -> 1f
-                        else -> -1f
-                    }
-                    val predHeadingSin = when {
-                        predator.vz < -0.20f -> -0.95f
-                        predator.vz > 0.20f -> 0.95f
-                        else -> 0f
-                    }
+                    val predSinYaw = (predator.vz * 2.2f).coerceIn(-0.88f, 0.88f)
+                    val predCosMag = sqrt((1f - predSinYaw * predSinYaw).coerceAtLeast(0.14f))
+                    val predHeadingCos = if (predFacingRight) predCosMag else -predCosMag
                     drawMarineCreature(
                         colFloat = predDrawCol,
                         rowFloat = predDrawRow,
@@ -3021,13 +3103,13 @@ class MinamoSimulation {
                         plan = predator.species.bodyPlan,
                         marking = predator.species.marking,
                         bodyColor = predBodyColor,
-                        accentColor = pal.fishGold,
-                        eyeColor = pal.fishFoam,
+                        accentColor = predAccentColor,
+                        eyeColor = predEyeColor,
                         zDepth = predator.zDepth,
                         facingRight = predFacingRight,
                         cosYaw = predHeadingCos,
-                        sinYaw = predHeadingSin,
-                        pitchDeg = if (abs(predator.vz) > 0.20f) 0f else predator.pitchDeg,
+                        sinYaw = predSinYaw,
+                        pitchDeg = if (abs(predSinYaw) > 0.55f) predator.pitchDeg * 0.4f else predator.pitchDeg,
                         animPhase = predator.animPhase,
                         isChomping = predator.chompTimer > 0f
                     )

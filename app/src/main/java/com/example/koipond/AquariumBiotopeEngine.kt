@@ -116,6 +116,7 @@ class AquariumBiotopeEngine {
         var normY: Float = 0.68f,
         var zDepth: Float = 0.54f,
         var angleRad: Float = -0.35f,
+        var targetAngleRad: Float = -0.35f,
         var pauseTimer: Float = 3.5f,
         var transitProgress: Float = 0f,
         var startX: Float = 0.44f,
@@ -125,7 +126,10 @@ class AquariumBiotopeEngine {
         var endY: Float = 0.52f,
         var endZ: Float = 0.04f,
         var nextPlane: SurfacePlane = SurfacePlane.FRONT_GLASS,
-        var phase: Float = 0f
+        var phase: Float = 0f,
+        var yaw: Float = PI.toFloat(),
+        var pitch: Float = -0.55f,
+        var turnCurve: Float = 0f
     )
 
     private class CoryCatfish(
@@ -158,7 +162,13 @@ class AquariumBiotopeEngine {
         var hopEndX: Float = 0f,
         var hopEndY: Float = 0f,
         var hopEndZ: Float = 0.5f,
-        var phase: Float = 0f
+        var phase: Float = 0f,
+        var yaw: Float = if (dir >= 0f) 0f else PI.toFloat(),
+        var targetYaw: Float = if (dir >= 0f) 0f else PI.toFloat(),
+        var pitch: Float = 0f,
+        var turnCurve: Float = 0f,
+        var pauseTimer: Float = 1.2f,
+        var grazeOffX: Float = 0f
     )
 
     private class MysterySnail(
@@ -237,6 +247,9 @@ class AquariumBiotopeEngine {
         var vx = 14f
         var vy = 0f
         var vz = 0f
+        var yaw = 0f
+        var pitch = 0f
+        var curSpeed = 20f
         var phase = 0f
         var targetX = 0.46f
         var targetY = 0.90f
@@ -493,6 +506,7 @@ class AquariumBiotopeEngine {
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderMatrix = Matrix()
     private val destRect = RectF()
+    private val srcRect = android.graphics.Rect()
     private val shapePath = MinamoPath()
     private val detailPath = MinamoPath()
     private val veilPath = MinamoPath()
@@ -574,6 +588,32 @@ class AquariumBiotopeEngine {
     private var staticForeBotanicalsBitmap: Bitmap? = null
     private var liveParallaxX = 0f
     private var liveParallaxY = 0f
+    private var lastBackdropFrameDirty = true
+    private var lastAqPalSnap: TimeOfDayPalette.TimeSnapshot? = null
+    private var lastAqPalCfgKey = 0
+
+    /**
+     * Returns true and fills [outRect] = (glX, glY, w, h) in bottom-left GL coordinates when the area
+     * outside the aquarium tank is 100% static this frame (enabling `EGL_KHR_swap_buffers_with_damage`!).
+     */
+    fun tryFillStaticRoomDamageRect(screenW: Int, screenH: Int, outRect: IntArray): Boolean {
+        if (lastBackdropFrameDirty || catState != CatState.HIDDEN || lampPulseTimer > 0f) {
+            return false
+        }
+        val pad = 16
+        val x0 = (tankX.toInt() - pad).coerceIn(0, screenW)
+        val x1 = ((tankX + tankW).toInt() + pad).coerceIn(x0, screenW)
+        val yTop = (lampY.toInt() - pad).coerceIn(0, screenH)
+        val yBot = ((tankY + tankH).toInt() + pad).coerceIn(yTop, screenH)
+        val w = (x1 - x0).coerceAtLeast(0)
+        val h = (yBot - yTop).coerceAtLeast(0)
+        if (w <= 0 || h <= 0) return false
+        outRect[0] = x0
+        outRect[1] = (screenH - yBot).coerceAtLeast(0)
+        outRect[2] = w
+        outRect[3] = h
+        return true
+    }
 
     private fun computeStaticPalHash(): Int {
         var h = aqPal.roomTop
@@ -701,6 +741,7 @@ class AquariumBiotopeEngine {
     private val mateRy = FloatArray(6)
     private val kuhliSegOrder = IntArray(KUHLI_N)
     private val kuhliSegZ = FloatArray(KUHLI_N)
+    private val shrimpSegR = floatArrayOf(0.95f, 2.35f, 2.55f, 2.05f, 1.35f, 0.72f)
 
     // Tapered driftwood scratch buffers
     private val woodSteps = 14
@@ -961,8 +1002,30 @@ class AquariumBiotopeEngine {
         }
 
         val activeBettaCount = if (config.heroFishCount <= 4) 2 else 3
-        resolveAquariumPalette(config, snapshot)
+        val cfgPalKey = config.themeMode.ordinal * 17 + config.paletteFamily.ordinal * 7
+        if (lastAqPalSnap !== snapshot || lastAqPalCfgKey != cfgPalKey) {
+            resolveAquariumPalette(config, snapshot)
+            lastAqPalSnap = snapshot
+            lastAqPalCfgKey = cfgPalKey
+        }
+        val prevBackdropNull = (fullBackdropBitmap == null)
         invalidateStaticLayersIfNeeded(w.roundToInt(), h.roundToInt(), config.waterClarity)
+        lastBackdropFrameDirty = prevBackdropNull || (fullBackdropBitmap == null)
+
+        // Pre-bake GPU vertex-shader swaying aquatic plants ONCE per layout/palette (0.005ms/frame vs 55 CPU Bezier paths!)
+        canvas.gles3d?.let { g3d ->
+            if (g3d.isReady) {
+                val plantKey = (cachedStaticPalHash * 31 + tankW.roundToInt()) * 31 + tankY.roundToInt()
+                g3d.ensureAquariumPlantsBaked(
+                    key = plantKey,
+                    tankX = tankX, tankY = tankY, tankW = tankW, tankH = tankH, sandY = sandY,
+                    fernDark = aqPal.fernDark, fernHi = aqPal.fernHi,
+                    cryptBronze = aqPal.cryptBronze, cryptOlive = aqPal.cryptOlive,
+                    mossCol = aqPal.moss, plantFront = aqPal.plantFront,
+                    contourCol = aqPal.contour
+                )
+            }
+        }
 
         // 1. Physics Update
         updateSimulation(clampedDt, activeBettaCount, config.enableBottomFeeders, config.enableCatVisitor, isBatterySaver)
@@ -2188,7 +2251,7 @@ class AquariumBiotopeEngine {
             g.smoothPitch = g.pitch * (180f / PI.toFloat())
         }
 
-        // C. Banded Kuhli Loach (10-joint articulated sinuous slitherer weaving in & out of the spiderwood cave!)
+        // C. Banded Kuhli Loach (10-joint TRUE 3D horizontal eel-slithering swimmer — ZERO 2D vertical worm-bounce!)
         val kSeg = (tankW * 0.0115f).coerceIn(3.5f, 10f)
         kuhli.stateTimer -= dt
         var waferX = -1f
@@ -2205,58 +2268,96 @@ class AquariumBiotopeEngine {
             kuhli.targetZ = waferZ
             kuhli.targetY = 0.94f
         } else if (kuhli.stateTimer <= 0f) {
-            kuhli.stateTimer = 3.2f + rand.nextFloat() * 3.6f
+            kuhli.stateTimer = 3.4f + rand.nextFloat() * 3.8f
             // Alternate between sneaking under the dark spiderwood root cave (x~0.52, z~0.58) & foraging foreground sand!
-            if (rand.nextFloat() < 0.42f) {
+            if (rand.nextFloat() < 0.40f) {
                 kuhli.targetX = 0.44f + rand.nextFloat() * 0.24f
                 kuhli.targetZ = 0.54f + rand.nextFloat() * 0.16f
                 kuhli.targetY = 0.92f
             } else {
-                kuhli.targetX = 0.16f + rand.nextFloat() * 0.68f
-                kuhli.targetZ = 0.20f + rand.nextFloat() * 0.46f
-                kuhli.targetY = if (!aqPal.isDaylight && rand.nextFloat() < 0.30f) 0.72f else 0.95f
+                kuhli.targetX = 0.14f + rand.nextFloat() * 0.72f
+                kuhli.targetZ = 0.18f + rand.nextFloat() * 0.50f
+                kuhli.targetY = if (!aqPal.isDaylight && rand.nextFloat() < 0.28f) 0.74f else 0.95f
             }
         }
 
         val kTx = tankX + kuhli.targetX * tankW
-        val kFloorY = sandFloorYAtZ(kuhli.targetZ) - tankH * 0.014f
+        val kFloorY = sandFloorYAtZ(kuhli.targetZ) - tankH * 0.012f
         val kTy = if (kuhli.targetY < 0.85f) (waterY + kuhli.targetY * waterSpanY) else kFloorY
         val kdx = kTx - kuhli.kx[0]; val kdy = kTy - kuhli.ky[0]; val kdzPx = (kuhli.targetZ - kuhli.kz[0]) * zScalePx
+        val kdHoriz = hypot(kdx, kdzPx)
         val kd = sqrtSafe(kdx * kdx + kdy * kdy + kdzPx * kdzPx)
-        val kSpd = tankW * (if (waferX > 0f) 0.12f else if (aqPal.isNight) 0.095f else 0.068f)
-        if (kd > 6f) {
-            val ramp = (kd / (tankW * 0.06f)).coerceIn(0.25f, 1f)
-            val bld = (dt * 2.8f).coerceAtMost(1f)
-            kuhli.vx += ((kdx / kd) * kSpd * ramp - kuhli.vx) * bld
-            kuhli.vy += ((kdy / kd) * kSpd * ramp - kuhli.vy) * bld
-            kuhli.vz += (((kdzPx / kd) * kSpd * ramp) / zScalePx - kuhli.vz) * bld
-        } else {
-            kuhli.vx *= exp(-2.4f * dt)
-            kuhli.vy *= exp(-2.4f * dt)
-            kuhli.vz *= exp(-2.4f * dt)
-        }
-        kuhli.kx[0] = (kuhli.kx[0] + kuhli.vx * dt).coerceIn(tankX + tankW * 0.08f, tankX + tankW * 0.92f)
-        val curFloor = sandFloorYAtZ(kuhli.kz[0]) - tankH * 0.010f
-        kuhli.ky[0] = (kuhli.ky[0] + kuhli.vy * dt).coerceIn(waterY + waterSpanY * 0.52f, curFloor)
-        kuhli.kz[0] = (kuhli.kz[0] + kuhli.vz * dt).coerceIn(0.18f, 0.74f)
+        val kMaxSpd = tankW * (if (waferX > 0f) 0.125f else if (aqPal.isNight) 0.098f else 0.072f)
 
-        val kLiveSpd = hypot(kuhli.vx, kuhli.vy) / tankW.coerceAtLeast(1f)
-        kuhli.phase += dt * (4.5f + kLiveSpd * 65f)
+        // Smooth 360° 3D heading steering (arcs gracefully across X-Z sand floor instead of reversing into its own spine!)
+        if (kdHoriz > 8f) {
+            val targetYaw = atan2(kdzPx, kdx)
+            var dyaw = wrapAngleRad(targetYaw - kuhli.yaw)
+            if (abs(dyaw) > 2.80f) {
+                dyaw = if (kuhli.kz[0] > 0.45f) -abs(dyaw) else abs(dyaw)
+            }
+            kuhli.yaw = wrapAngleRad(kuhli.yaw + dyaw * (1f - exp(-3.4f * dt)))
+            val turnSlow = (1.0f - (abs(dyaw) / PI.toFloat()) * 0.45f).coerceIn(0.42f, 1.0f)
+            val ramp = (kd / (tankW * 0.08f)).coerceIn(0.28f, 1.0f)
+            val desSpd = kMaxSpd * ramp * turnSlow
+            kuhli.curSpeed += (desSpd - kuhli.curSpeed) * (1f - exp(-3.8f * dt))
+        } else {
+            kuhli.curSpeed *= exp(-3.0f * dt)
+        }
+        val tgtPitch = atan2(kdy, kdHoriz.coerceAtLeast(18f)).coerceIn(-0.42f, 0.42f)
+        kuhli.pitch += (tgtPitch - kuhli.pitch) * (1f - exp(-4.0f * dt))
+
+        val cpK = cos(kuhli.pitch)
+        val headFx = cos(kuhli.yaw) * cpK
+        val headFy = sin(kuhli.pitch)
+        val headFz = sin(kuhli.yaw) * cpK
+        kuhli.vx = headFx * kuhli.curSpeed
+        kuhli.vy = headFy * kuhli.curSpeed
+        kuhli.vz = (headFz * kuhli.curSpeed) / zScalePx
+
+        // Subtle head horizontal S-weave in the X-Z plane (like a real Kuhli Loach sniffing sand!)
+        val kLiveSpd = (kuhli.curSpeed / tankW.coerceAtLeast(1f)).coerceIn(0f, 0.25f)
+        kuhli.phase = (kuhli.phase + dt * (3.8f + kLiveSpd * 58f)) % 628.3185f
+        val headWeave = sin(kuhli.phase) * kSeg * 0.22f * (0.25f + kLiveSpd * 6f)
+        val hPerpX = -sin(kuhli.yaw)
+        val hPerpZ = cos(kuhli.yaw)
+        kuhli.kx[0] = (kuhli.kx[0] + (kuhli.vx + hPerpX * headWeave * 2.2f) * dt).coerceIn(tankX + tankW * 0.08f, tankX + tankW * 0.92f)
+        kuhli.kz[0] = (kuhli.kz[0] + (kuhli.vz + (hPerpZ * headWeave * 2.2f) / zScalePx) * dt).coerceIn(0.18f, 0.74f)
+        val curFloor = sandFloorYAtZ(kuhli.kz[0]) - tankH * 0.009f
+        val rawY0 = kuhli.ky[0] + kuhli.vy * dt
+        kuhli.ky[0] = if (kuhli.targetY >= 0.85f) {
+            (rawY0 + (curFloor - rawY0) * (1f - exp(-5.0f * dt))).coerceIn(waterY + waterSpanY * 0.52f, curFloor)
+        } else {
+            rawY0.coerceIn(waterY + waterSpanY * 0.52f, curFloor)
+        }
+
+        // Propagate 10-joint 3D vertebrate chain with PURE HORIZONTAL (X-Z) serpentine swimming wave (ZERO vertical inchworm bounce!)
         for (i in 1 until KUHLI_N) {
             val px = kuhli.kx[i - 1]; val py = kuhli.ky[i - 1]; val pz = kuhli.kz[i - 1]
             var sdx = kuhli.kx[i] - px; var sdy = kuhli.ky[i] - py; var sdzPx = (kuhli.kz[i] - pz) * zScalePx
             var d = sqrtSafe(sdx * sdx + sdy * sdy + sdzPx * sdzPx)
-            if (d < 0.001f) { sdx = -1f; d = 1f }
+            if (d < 0.001f) { sdx = -headFx; sdy = -headFy; sdzPx = -headFz; d = 1f }
             val frac = i.toFloat() / (KUHLI_N - 1).toFloat()
-            val slither = sin(kuhli.phase - i * 0.78f) * kSeg * (0.28f + frac * 0.55f)
-            val tx = px + (sdx / d) * kSeg
-            val ty = py + (sdy / d) * kSeg + slither * dt * 8.5f
-            val tzPx = pz * zScalePx + (sdzPx / d) * kSeg + cos(kuhli.phase - i * 0.78f) * kSeg * 0.35f * dt * 7f
+            // Horizontal lateral perpendicular to local segment direction in X-Z plane!
+            val hSegLen = hypot(sdx, sdzPx).coerceAtLeast(0.01f)
+            val latPerpX = -sdzPx / hSegLen
+            val latPerpZ = sdx / hSegLen
+            val slither = sin(kuhli.phase - i * 0.72f) * kSeg * (0.14f + frac * 0.42f) * (0.20f + kLiveSpd * 7.5f)
+
+            val tx = px + (sdx / d) * kSeg + latPerpX * slither * dt * 6.5f
+            val ty = py + (sdy / d) * kSeg
+            val tzPx = pz * zScalePx + (sdzPx / d) * kSeg + latPerpZ * slither * dt * 6.5f
             val rdx = tx - px; val rdy = ty - py; val rdzPx = tzPx - pz * zScalePx
             val rd = sqrtSafe(rdx * rdx + rdy * rdy + rdzPx * rdzPx).coerceAtLeast(0.001f)
             kuhli.kx[i] = px + (rdx / rd) * kSeg
-            kuhli.ky[i] = (py + (rdy / rd) * kSeg).coerceAtMost(sandFloorYAtZ(pz) - tankH * 0.006f)
             kuhli.kz[i] = (pz + ((rdzPx / rd) * kSeg) / zScalePx).coerceIn(0.16f, 0.76f)
+            val segFloor = sandFloorYAtZ(kuhli.kz[i]) - tankH * 0.007f
+            val nextY = py + (rdy / rd) * kSeg
+            kuhli.ky[i] = if (kuhli.targetY >= 0.85f) {
+                (nextY + (segFloor - nextY) * (1f - exp(-4.5f * dt))).coerceAtMost(segFloor)
+            } else {
+                nextY.coerceAtMost(segFloor)
+            }
         }
         val kxFrac = ((kuhli.kx[0] - tankX) / tankW.coerceAtLeast(1f)).coerceIn(0f, 1f)
         val kyFrac = ((kuhli.ky[0] - waterY) / waterSpanY.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -2368,78 +2469,108 @@ class AquariumBiotopeEngine {
             }
         }
 
-        // B. Bristlenose Pleco: moves between Spiderwood Arch (daytime hide) & Front/Back Glass (dusk/night grazing!)
-        pleco.phase += dt * 2.8f
+        // B. Bristlenose Pleco / Hillstream Butterfly Loach: Smooth 360° 3D turns around Spiderwood & active glass exploring!
+        pleco.phase += dt * 3.0f
         when (pleco.plane) {
             SurfacePlane.WOOD -> {
-                val minT = if (aqPal.isDaylight) 0.14f else 0.18f
-                val maxT = if (aqPal.isDaylight) 0.34f else 0.74f
-                pleco.zDepth = 0.535f
+                val minT = 0.14f
+                val maxT = if (aqPal.isDaylight) 0.56f else 0.76f
+                // Branch tangent points up-left (evalWoodMainAng ~ -2.35 rad): woodDir=+1 travels up-left, woodDir=-1 travels down-right!
+                val woodAng = evalWoodMainAng(pleco.woodT)
+                val travelDx = cos(woodAng) * pleco.woodDir
+                val travelDy = sin(woodAng) * pleco.woodDir
+                val tgtYaw = if (travelDx >= 0f) 0f else PI.toFloat()
+                var dyaw = wrapAngleRad(tgtYaw - pleco.yaw)
+                if (abs(dyaw) > 2.85f) dyaw = -abs(dyaw) // Turn smoothly toward viewer around front of branch!
+                pleco.yaw = wrapAngleRad(pleco.yaw + dyaw * (1f - exp(-2.8f * dt)))
+                val tgtCurve = (dyaw * 0.75f).coerceIn(-1.05f, 1.05f)
+                pleco.turnCurve += (tgtCurve - pleco.turnCurve) * (1f - exp(-4.0f * dt))
+                val tgtPitch = atan2(travelDy, abs(travelDx).coerceAtLeast(0.25f)).coerceIn(-0.75f, 0.75f)
+                pleco.pitch += (tgtPitch - pleco.pitch) * (1f - exp(-3.5f * dt))
+                // Gently wrap Z slightly forward as it pivots around the cylindrical branch (zero 2D flatness!)
+                pleco.zDepth = 0.532f + sin(pleco.yaw) * 0.018f
+
                 pleco.pauseTimer -= dt
                 if (pleco.pauseTimer <= 0f) {
+                    val aligned = abs(cos(pleco.yaw)).coerceIn(0.15f, 1f)
                     if (pleco.woodT > maxT) pleco.woodDir = -1f
                     if (pleco.woodT < minT) pleco.woodDir = 1f
-                    pleco.woodT = (pleco.woodT + pleco.woodDir * 0.032f * dt).coerceIn(0.12f, 0.78f)
+                    pleco.woodT = (pleco.woodT + pleco.woodDir * 0.036f * aligned * dt).coerceIn(0.12f, 0.78f)
                     if (pleco.woodT >= maxT || pleco.woodT <= minT) {
                         pleco.woodDir = -pleco.woodDir
-                        pleco.pauseTimer = 4.2f + rand.nextFloat() * 3.8f
-                    } else if ((!aqPal.isDaylight || activeCleanerStar == CleanerStarSpecies.HILLSTREAM_LOACH) && rand.nextFloat() < dt * 0.065f) {
-                        // Venture onto Front Glass or Back Glass to graze algae!
+                        pleco.pauseTimer = 2.4f + rand.nextFloat() * 2.6f
+                    } else if (rand.nextFloat() < dt * (if (aqPal.isDaylight) 0.055f else 0.10f)) {
+                        // Venture off the stick onto Front Glass or Back Glass in a smooth 3D swim!
                         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
                         pleco.startX = ((evalWoodMainX(pleco.woodT) - tankX) / tankW).coerceIn(0.1f, 0.9f)
                         pleco.startY = ((evalWoodMainY(pleco.woodT) - waterY) / waterSpan).coerceIn(0.2f, 0.85f)
-                        pleco.startZ = 0.54f
-                        val toFront = rand.nextFloat() < 0.62f
+                        pleco.startZ = pleco.zDepth
+                        val toFront = rand.nextFloat() < 0.65f
                         pleco.nextPlane = if (toFront) SurfacePlane.FRONT_GLASS else SurfacePlane.BACK_GLASS
-                        pleco.endX = 0.22f + rand.nextFloat() * 0.56f
-                        pleco.endY = 0.34f + rand.nextFloat() * 0.42f
+                        pleco.endX = 0.20f + rand.nextFloat() * 0.60f
+                        pleco.endY = 0.30f + rand.nextFloat() * 0.44f
                         pleco.endZ = if (toFront) 0.04f else 0.93f
                         pleco.angleRad = -PI.toFloat() * 0.5f + (rand.nextFloat() - 0.5f) * 1.1f
+                        pleco.targetAngleRad = pleco.angleRad
                         pleco.transitProgress = 0f
                         pleco.plane = SurfacePlane.TRANSIT
-                    } else if (rand.nextFloat() < dt * 0.25f) {
-                        pleco.pauseTimer = 3.5f + rand.nextFloat() * 4.0f
+                    } else if (rand.nextFloat() < dt * 0.22f) {
+                        pleco.pauseTimer = 2.5f + rand.nextFloat() * 3.0f
                     }
                 }
             }
             SurfacePlane.FRONT_GLASS, SurfacePlane.BACK_GLASS -> {
+                pleco.angleRad = wrapAngleRad(pleco.angleRad + wrapAngleRad(pleco.targetAngleRad - pleco.angleRad) * (1f - exp(-3.5f * dt)))
                 pleco.pauseTimer -= dt
                 if (pleco.pauseTimer <= 0f) {
-                    pleco.normX += cos(pleco.angleRad) * 0.028f * dt
-                    pleco.normY += sin(pleco.angleRad) * 0.028f * dt
+                    pleco.normX += cos(pleco.angleRad) * 0.030f * dt
+                    pleco.normY += sin(pleco.angleRad) * 0.030f * dt
                     if (pleco.normX < 0.16f || pleco.normX > 0.84f || pleco.normY < 0.24f || pleco.normY > 0.78f) {
                         pleco.normX = pleco.normX.coerceIn(0.16f, 0.84f)
                         pleco.normY = pleco.normY.coerceIn(0.24f, 0.78f)
-                        pleco.angleRad = atan2(0.50f - pleco.normY, 0.50f - pleco.normX)
-                        pleco.pauseTimer = 3.2f
-                    } else if ((aqPal.isDaylight && rand.nextFloat() < dt * 0.20f) || rand.nextFloat() < dt * 0.055f) {
-                        // Return calmly to the spiderwood arch!
+                        pleco.targetAngleRad = atan2(0.50f - pleco.normY, 0.50f - pleco.normX)
+                        pleco.pauseTimer = 2.0f
+                    } else if (rand.nextFloat() < dt * (if (aqPal.isDaylight) 0.10f else 0.055f)) {
                         val waterSpan = (sandY - waterY).coerceAtLeast(60f)
                         pleco.startX = pleco.normX; pleco.startY = pleco.normY; pleco.startZ = pleco.zDepth
                         pleco.nextPlane = SurfacePlane.WOOD
-                        pleco.woodT = 0.25f
+                        pleco.woodT = 0.22f + rand.nextFloat() * 0.35f
                         pleco.endX = ((evalWoodMainX(pleco.woodT) - tankX) / tankW).coerceIn(0.1f, 0.9f)
                         pleco.endY = ((evalWoodMainY(pleco.woodT) - waterY) / waterSpan).coerceIn(0.2f, 0.85f)
-                        pleco.endZ = 0.54f
+                        pleco.endZ = 0.532f
                         pleco.transitProgress = 0f
                         pleco.plane = SurfacePlane.TRANSIT
                     } else if (rand.nextFloat() < dt * 0.30f) {
-                        pleco.angleRad += (rand.nextFloat() - 0.5f) * 0.7f
-                        pleco.pauseTimer = 2.6f + rand.nextFloat() * 3.2f
+                        pleco.targetAngleRad = wrapAngleRad(pleco.angleRad + (rand.nextFloat() - 0.5f) * 1.1f)
+                        pleco.pauseTimer = 2.0f + rand.nextFloat() * 2.6f
                     }
                 }
             }
             SurfacePlane.TRANSIT -> {
-                pleco.transitProgress += dt * 0.45f
+                pleco.transitProgress += dt * 0.48f
                 val u = pleco.transitProgress.coerceIn(0f, 1f)
                 val ease = u * u * (3f - 2f * u)
+                val prevX = pleco.normX; val prevY = pleco.normY; val prevZ = pleco.zDepth
+                // Graceful curved 3D swim arc between wood & glass!
+                val arcLift = sin(u * PI.toFloat()) * 0.045f
                 pleco.normX = pleco.startX + (pleco.endX - pleco.startX) * ease
-                pleco.normY = pleco.startY + (pleco.endY - pleco.startY) * ease
+                pleco.normY = (pleco.startY + (pleco.endY - pleco.startY) * ease - arcLift).coerceIn(0.16f, 0.86f)
                 pleco.zDepth = pleco.startZ + (pleco.endZ - pleco.startZ) * ease
+                val vx = pleco.normX - prevX
+                val vy = pleco.normY - prevY
+                val vz = (pleco.zDepth - prevZ) * 0.65f
+                val hSpd = hypot(vx, vz)
+                if (hSpd > 0.0005f) {
+                    val tYaw = atan2(vz, vx)
+                    val dyaw = wrapAngleRad(tYaw - pleco.yaw)
+                    pleco.yaw = wrapAngleRad(pleco.yaw + dyaw * (1f - exp(-5.0f * dt)))
+                    pleco.turnCurve += ((dyaw * 0.8f).coerceIn(-1.0f, 1.0f) - pleco.turnCurve) * (1f - exp(-5.0f * dt))
+                    pleco.pitch += (atan2(vy, hSpd).coerceIn(-0.65f, 0.65f) - pleco.pitch) * (1f - exp(-5.0f * dt))
+                }
                 if (pleco.transitProgress >= 1f) {
                     pleco.plane = pleco.nextPlane
                     pleco.zDepth = pleco.endZ
-                    pleco.pauseTimer = 3.0f
+                    pleco.pauseTimer = 2.4f
                 }
             }
             else -> pleco.plane = SurfacePlane.WOOD
@@ -2549,42 +2680,53 @@ class AquariumBiotopeEngine {
             }
         }
 
-        // E. Red Cherry Shrimps (3D depth-scaled grazing, hopping & gathering around sunken algae wafers!)
+        // E. Red Cherry / Blue Dream / Crystal Bee Shrimps (TRUE 360° 3D walking, turning, grazing & curving 3D swim hops!)
         for (sIdx in shrimps.indices) {
             val s = shrimps[sIdx]
-            s.phase += dt * 6.0f
+            s.phase = (s.phase + dt * (if (s.hopProgress > 0f) 11.5f else 6.2f)) % 628.3185f
             if (s.hopProgress > 0f) {
-                s.hopProgress += dt * 1.25f
+                s.hopProgress += dt * 1.10f
                 val u = s.hopProgress.coerceIn(0f, 1f)
                 s.zDepth = s.hopStartZ + (s.hopEndZ - s.hopStartZ) * u
+                val hDx = s.hopEndX - s.hopStartX
+                val hDzPx = (s.hopEndZ - s.hopStartZ) * (tankW * 0.56f)
+                val hopYaw = atan2(hDzPx, hDx)
+                val dyaw = wrapAngleRad(hopYaw - s.yaw)
+                s.yaw = wrapAngleRad(s.yaw + dyaw * (1f - exp(-7.5f * dt)))
+                s.turnCurve += ((dyaw * 0.75f).coerceIn(-1.0f, 1.0f) - s.turnCurve) * (1f - exp(-6.0f * dt))
+                val hopPitch = -cos(u * PI.toFloat()) * 0.48f
+                s.pitch += (hopPitch - s.pitch) * (1f - exp(-7.0f * dt))
+                s.dir = if (cos(s.yaw) >= 0f) 1f else -1f
                 if (s.hopProgress >= 1f) {
                     s.hopProgress = 0f
                     s.zDepth = evalShrimpHomeZ(s.homeKind)
+                    s.targetYaw = s.yaw
+                    s.pauseTimer = 1.4f + rand.nextFloat() * 2.0f
                 }
                 continue
             }
 
-            val sx = evalShrimpHomeX(s.homeKind, s.t)
+            val sx = evalShrimpHomeX(s.homeKind, s.t) + s.grazeOffX
             val sy = evalShrimpHomeY(s.homeKind, s.t)
             // Gather 3 shrimps eagerly around any sunken algae wafer on the sand bed!
             if (activeWaferPxX > 0f && sIdx < 3 && s.homeKind != 6 && rand.nextFloat() < dt * 1.6f) {
                 s.hopStartX = sx; s.hopStartY = sy; s.hopStartZ = s.zDepth
                 s.homeKind = 6
                 s.t = 0.25f + sIdx * 0.25f
+                s.grazeOffX = 0f
                 s.hopEndX = evalShrimpHomeX(6, s.t)
                 s.hopEndY = evalShrimpHomeY(6, s.t)
                 s.hopEndZ = evalShrimpHomeZ(6)
-                s.dir = if (s.hopEndX >= s.hopStartX) 1f else -1f
                 s.hopProgress = 0.01f
                 continue
             } else if (activeWaferPxX <= 0f && s.homeKind == 6) {
                 s.hopStartX = sx; s.hopStartY = sy; s.hopStartZ = s.zDepth
                 s.homeKind = rand.nextInt(6)
                 s.t = 0.25f + rand.nextFloat() * 0.50f
+                s.grazeOffX = 0f
                 s.hopEndX = evalShrimpHomeX(s.homeKind, s.t)
                 s.hopEndY = evalShrimpHomeY(s.homeKind, s.t)
                 s.hopEndZ = evalShrimpHomeZ(s.homeKind)
-                s.dir = if (s.hopEndX >= s.hopStartX) 1f else -1f
                 s.hopProgress = 0.01f
                 continue
             }
@@ -2595,23 +2737,52 @@ class AquariumBiotopeEngine {
                     startled = true; break
                 }
             }
-            if (startled || (s.homeKind != 6 && rand.nextFloat() < dt * 0.055f)) {
+            if (startled || (s.homeKind != 6 && rand.nextFloat() < dt * 0.075f)) {
                 s.hopStartX = sx; s.hopStartY = sy; s.hopStartZ = s.zDepth
-                if ((s.homeKind == 0 || s.homeKind == 1) && rand.nextFloat() < 0.6f) {
-                    s.t = (s.t + (if (rand.nextBoolean()) 0.20f else -0.20f)).coerceIn(0.16f, 0.84f)
+                if ((s.homeKind == 0 || s.homeKind == 1) && rand.nextFloat() < 0.55f) {
+                    s.t = (s.t + (if (rand.nextBoolean()) 0.22f else -0.22f)).coerceIn(0.14f, 0.86f)
                 } else {
                     s.homeKind = rand.nextInt(6)
                     s.t = 0.20f + rand.nextFloat() * 0.60f
                 }
+                s.grazeOffX = 0f
                 s.hopEndX = evalShrimpHomeX(s.homeKind, s.t)
                 s.hopEndY = evalShrimpHomeY(s.homeKind, s.t)
                 s.hopEndZ = evalShrimpHomeZ(s.homeKind)
-                s.dir = if (s.hopEndX >= s.hopStartX) 1f else -1f
                 s.hopProgress = 0.01f
             } else if (s.homeKind == 0 || s.homeKind == 1) {
-                s.t += s.dir * 0.014f * dt
-                if (s.t > 0.85f) s.dir = -1f
-                if (s.t < 0.15f) s.dir = 1f
+                // Smooth stop-and-go 3D walking & continuous 3D turning along the spiderwood branches!
+                val wAng = if (s.homeKind == 0) evalWoodMainAng(s.t) else evalWoodUpperAng(s.t)
+                val trDx = cos(wAng) * s.dir
+                val trDy = sin(wAng) * s.dir
+                s.targetYaw = if (trDx >= 0f) 0f else PI.toFloat()
+                var dyaw = wrapAngleRad(s.targetYaw - s.yaw)
+                if (abs(dyaw) > 2.85f) dyaw = -abs(dyaw)
+                s.yaw = wrapAngleRad(s.yaw + dyaw * (1f - exp(-4.2f * dt)))
+                s.turnCurve += ((dyaw * 0.7f).coerceIn(-0.95f, 0.95f) - s.turnCurve) * (1f - exp(-5.0f * dt))
+                val woodPitch = atan2(trDy, abs(trDx).coerceAtLeast(0.30f)).coerceIn(-0.62f, 0.62f)
+                s.pitch += (woodPitch - s.pitch) * (1f - exp(-4.5f * dt))
+                s.pauseTimer -= dt
+                if (s.pauseTimer <= 0f) {
+                    val aligned = abs(cos(s.yaw)).coerceIn(0.15f, 1f)
+                    s.t += s.dir * 0.022f * aligned * dt
+                    if (s.t > 0.85f) { s.dir = -1f; s.pauseTimer = 1.4f + rand.nextFloat() * 2.0f }
+                    else if (s.t < 0.15f) { s.dir = 1f; s.pauseTimer = 1.4f + rand.nextFloat() * 2.0f }
+                    else if (rand.nextFloat() < dt * 0.25f) { s.pauseTimer = 1.2f + rand.nextFloat() * 2.2f }
+                }
+            } else {
+                // Active 360° 3D foraging turns across stones, moss cushions & Catappa leaves!
+                s.pauseTimer -= dt
+                if (s.pauseTimer <= 0f) {
+                    s.targetYaw = (rand.nextFloat() * 2f - 1f) * PI.toFloat()
+                    s.pauseTimer = 2.0f + rand.nextFloat() * 2.8f
+                }
+                val dyaw = wrapAngleRad(s.targetYaw - s.yaw)
+                s.yaw = wrapAngleRad(s.yaw + dyaw * (1f - exp(-3.2f * dt)))
+                s.turnCurve += ((dyaw * 0.7f).coerceIn(-0.95f, 0.95f) - s.turnCurve) * (1f - exp(-5.0f * dt))
+                s.pitch += (sin(s.phase * 0.4f) * 0.08f - s.pitch) * (1f - exp(-4.5f * dt))
+                s.grazeOffX = (s.grazeOffX + cos(s.yaw) * tankW * 0.008f * dt).coerceIn(-tankW * 0.016f, tankW * 0.016f)
+                s.dir = if (cos(s.yaw) >= 0f) 1f else -1f
             }
         }
     }
@@ -2944,8 +3115,19 @@ class AquariumBiotopeEngine {
             fullBackdropBitmap = bmp
             bBmp = bmp
         }
-        destRect.set(0f, 0f, wInt.toFloat(), hInt.toFloat())
-        canvas.drawBitmap(bBmp, null, destRect, bitmapPaint)
+        if (aqPal.isAmoled && canvas.isGlesBackend && hInt > 0) {
+            // AMOLED Fast-Path: Skip shading ~1.4M pure-black wall pixels above lamp & below tank (already cleared to 0x000000!)
+            val yTopPx = (lampY - 10f).coerceIn(0f, hInt.toFloat())
+            val yBotPx = (tankY + tankH + 14f).coerceIn(yTopPx, hInt.toFloat())
+            val sTop = ((yTopPx / hInt.toFloat()) * bBmp.height).toInt().coerceIn(0, bBmp.height - 1)
+            val sBot = ((yBotPx / hInt.toFloat()) * bBmp.height).roundToInt().coerceIn(sTop + 1, bBmp.height)
+            srcRect.set(0, sTop, bBmp.width, sBot)
+            destRect.set(0f, yTopPx, wInt.toFloat(), yBotPx)
+            canvas.drawBitmap(bBmp, srcRect, destRect, bitmapPaint)
+        } else {
+            destRect.set(0f, 0f, wInt.toFloat(), hInt.toFloat())
+            canvas.drawBitmap(bBmp, null, destRect, bitmapPaint)
+        }
 
         val w = wInt.toFloat()
         val lampX = (w - lampW) * 0.5f
@@ -3400,10 +3582,12 @@ class AquariumBiotopeEngine {
      * - Dynamic waving Java Fern & Anubias fronds drawn lightly on top + Glass Diffuser
      */
     private fun drawMidgroundHardscape(canvas: MinamoCanvas, isBatterySaver: Boolean) {
+        // Tight-cropped horizontal span (0.34..1.00 of tankW -> skips ~34% empty alpha=0 pixel fill every frame!)
+        val midLeftX = tankX + tankW * 0.34f
         val midTopY = tankY + tankH * 0.25f
         val midWorldH = (tankH * 0.75f).coerceAtLeast(64f)
-        val midWorldW = tankW.coerceAtLeast(64f)
-        val bmpW = midWorldW.roundToInt().coerceIn(64, 512)
+        val midWorldW = (tankW * 0.66f).coerceAtLeast(64f)
+        val bmpW = midWorldW.roundToInt().coerceIn(64, 448)
         val bmpH = (midWorldH * (bmpW.toFloat() / midWorldW)).roundToInt().coerceAtLeast(64)
 
         var mBmp = staticMidHardscapeBitmap
@@ -3412,7 +3596,7 @@ class AquariumBiotopeEngine {
             val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             c.scale(bmpW.toFloat() / midWorldW, bmpH.toFloat() / midWorldH)
-            c.translate(-tankX, -midTopY)
+            c.translate(-midLeftX, -midTopY)
             bakeCanvas.bindCanvas(c)
             // Under-arch cave ambient occlusion shadow beneath Spiderwood root arch (baked once -> 0.00ms/frame!)
             if (!aqPal.isAmoled) {
@@ -3450,22 +3634,28 @@ class AquariumBiotopeEngine {
             mBmp = bmp
         }
         val pMidX = (-liveParallaxX * tankW * 0.015f).coerceIn(-tankW * 0.022f, tankW * 0.022f)
-        destRect.set(tankX + pMidX, midTopY, tankX + midWorldW + pMidX, midTopY + midWorldH)
+        destRect.set(midLeftX + pMidX, midTopY, midLeftX + midWorldW + pMidX, midTopY + midWorldH)
         canvas.drawBitmap(mBmp, null, destRect, bitmapPaint)
 
-        // 3. Java Fern (Microsorum pteropus) wavy emerald lance fronds erupting from driftwood nexus!
-        drawJavaFernCluster(canvas, tankX + tankW * 0.72f + pMidX, sandY - tankH * 0.14f, tankH * 0.24f, isBatterySaver)
-        drawJavaFernCluster(canvas, tankX + tankW * 0.54f + pMidX, sandY - tankH * 0.18f, tankH * 0.17f, isBatterySaver)
+        // 3. Java Fern swaying fronds: 1 static GPU vertex-shader draw call (0 CPU paths!) or software fallback
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            g3d.drawPlantPlaneGpu(gBatch, 0, simTime, pMidX, 0f, 0f)
+        } else {
+            drawJavaFernCluster(canvas, tankX + tankW * 0.72f + pMidX, sandY - tankH * 0.14f, tankH * 0.24f, isBatterySaver)
+            drawJavaFernCluster(canvas, tankX + tankW * 0.54f + pMidX, sandY - tankH * 0.18f, tankH * 0.17f, isBatterySaver)
+        }
     }
 
     /**
      * Foreground Botanicals (z = 0.25):
      * - Static stone, Marimo moss, Catappa leaves & Alder cones baked into 1 compact strip bitmap!
-     * - Swaying Cryptocoryne rosettes & Dwarf Hairgrass tufts drawn lightly on top.
+     * - Swaying Cryptocoryne rosettes & Dwarf Hairgrass rendered via 1 static GPU vertex-shader draw!
      */
     private fun drawForegroundBotanicals(canvas: MinamoCanvas) {
-        val foreTopY = tankY + tankH * 0.76f
-        val foreWorldH = (tankH * 0.24f).coerceAtLeast(32f)
+        val foreTopY = tankY + tankH * 0.78f
+        val foreWorldH = (tankH * 0.22f).coerceAtLeast(32f)
         val foreWorldW = tankW.coerceAtLeast(64f)
         val bmpW = foreWorldW.roundToInt().coerceIn(64, 512)
         val bmpH = (foreWorldH * (bmpW.toFloat() / foreWorldW)).roundToInt().coerceAtLeast(32)
@@ -3493,21 +3683,30 @@ class AquariumBiotopeEngine {
         destRect.set(tankX + pForeX, foreTopY, tankX + foreWorldW + pForeX, foreTopY + foreWorldH)
         canvas.drawBitmap(fBmp, null, destRect, bitmapPaint)
 
-        // Bronze/Olive Cryptocoryne wendtii rosettes (native Southeast Asian Betta biotope flora!)
-        drawCryptocoryneRosette(canvas, tankX + tankW * 0.30f + pForeX, sandY + tankH * 0.004f, tankW * 0.0018f)
-        drawCryptocoryneRosette(canvas, tankX + tankW * 0.72f + pForeX, sandY + tankH * 0.006f, tankW * 0.0019f)
-
-        // Fine Dwarf Hairgrass (Eleocharis) tufts along stone borders
-        drawHairgrassTuft(canvas, tankX + tankW * 0.16f + pForeX, sandY + tankH * 0.010f, tankH * 0.072f)
-        drawHairgrassTuft(canvas, tankX + tankW * 0.56f + pForeX, sandY + tankH * 0.004f, tankH * 0.062f)
-        drawHairgrassTuft(canvas, tankX + tankW * 0.80f + pForeX, sandY + tankH * 0.010f, tankH * 0.068f)
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            g3d.drawPlantPlaneGpu(gBatch, 1, simTime, pForeX, 0f, 0f)
+        } else {
+            drawCryptocoryneRosette(canvas, tankX + tankW * 0.30f + pForeX, sandY + tankH * 0.004f, tankW * 0.0018f)
+            drawCryptocoryneRosette(canvas, tankX + tankW * 0.72f + pForeX, sandY + tankH * 0.006f, tankW * 0.0019f)
+            drawHairgrassTuft(canvas, tankX + tankW * 0.16f + pForeX, sandY + tankH * 0.010f, tankH * 0.072f)
+            drawHairgrassTuft(canvas, tankX + tankW * 0.56f + pForeX, sandY + tankH * 0.004f, tankH * 0.062f)
+            drawHairgrassTuft(canvas, tankX + tankW * 0.80f + pForeX, sandY + tankH * 0.010f, tankH * 0.068f)
+        }
     }
 
-    /** Foreground Framing Plants (z = 0.11 — IN FRONT of hiding & midground Bettas, physically swaying when fish pass!) */
+    /** Foreground Framing Plants (z = 0.11 — IN FRONT of hiding & midground Bettas, GPU reactive sway!) */
     private fun drawForegroundFramingPlants(canvas: MinamoCanvas) {
         val pFrontX = (liveParallaxX * tankW * 0.024f).coerceIn(-tankW * 0.032f, tankW * 0.032f)
-        drawVallisneriaGroup(canvas, tankX + tankW * 0.068f + pFrontX, tankH * 0.50f, 4, aqPal.plantFront, 1.0f, 1.0f, leftPlantBend * tankW * 0.045f)
-        drawVallisneriaGroup(canvas, tankX + tankW * 0.932f + pFrontX, tankH * 0.47f, 4, aqPal.plantFront, 0.94f, 1.0f, rightPlantBend * tankW * 0.045f)
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            g3d.drawPlantPlaneGpu(gBatch, 2, simTime, pFrontX, leftPlantBend * tankW * 0.045f, rightPlantBend * tankW * 0.045f)
+        } else {
+            drawVallisneriaGroup(canvas, tankX + tankW * 0.068f + pFrontX, tankH * 0.50f, 4, aqPal.plantFront, 1.0f, 1.0f, leftPlantBend * tankW * 0.045f)
+            drawVallisneriaGroup(canvas, tankX + tankW * 0.932f + pFrontX, tankH * 0.47f, 4, aqPal.plantFront, 0.94f, 1.0f, rightPlantBend * tankW * 0.045f)
+        }
     }
 
     private fun drawVallisneriaGroup(
@@ -3917,10 +4116,26 @@ class AquariumBiotopeEngine {
             finShadeRgb = finShadeRgb, spotCol = spotCol, isNear = false
         )
 
-        // 3. TRUE 3D VOLUMETRIC ELLIPTICAL TORSO MESH (9 rings × 10 sectors, GPU Gouraud + exact 3D silhouette ink!)
+        // 3. TRUE 3D VOLUMETRIC ELLIPTICAL TORSO MESH
+        // GPU-Native Fast Path: Static VBO + GPU vertex-shader spine skinning + hardware Z-buffer + inverted-hull ink!
+        // (Zero per-frame CPU mesh math, zero CPU lighting, zero CPU Painter's sort, zero CPU silhouette loops!)
         val bodyChub = if (b.variety == BettaVariety.PLAKAT) 1.15f else 1.02f
         val widthRatioBase = if (b.variety == BettaVariety.PLAKAT) 0.68f else 0.58f
-        // Overhead aquarium LED light direction (slightly forward & above for jewel-like dorsal sheen)
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            g3d.drawBettaTorsoGpu(
+                batcher = gBatch,
+                projX = projX, projY = projY, nz = b.nz, projS = projS,
+                zScalePx = zScalePx, unitLen = unitLen, chub = bodyChub,
+                widthRatio = widthRatioBase, flare = b.flare,
+                isPlakat = (b.variety == BettaVariety.PLAKAT),
+                outlinePx = (unitLen * 0.032f * projS[2]).coerceIn(1.1f, 2.2f),
+                bodyCol = bodyCol, bodyHiCol = bodyHiCol, bodyDarkCol = bodyShadowCol,
+                spotCol = spotCol, contourCol = contourCol
+            )
+        } else {
+        // Software Canvas Fallback (Settings MinamoPreviewView)
         val lightX = 0.10f; val lightY = -0.90f; val lightZ = -0.42f
 
         for (r in 0 until bettaRings) {
@@ -4080,6 +4295,7 @@ class AquariumBiotopeEngine {
                 }
             }
         }
+        } // end software fallback
 
         // 4. PAIRED 3D CHEEK EYES (True left & right 3D eyes on rounded head — both appear smoothly head-on!)
         val headS = projS[1]
@@ -4651,10 +4867,52 @@ class AquariumBiotopeEngine {
         // 4C. 3D DORSAL & ANAL / VENTRAL RIBBON FINS (tucked smoothly into 3D spine!)
         drawMateMedianFins3D(canvas, mateKind, sc, fx, fy, ux, uy, rx, ry, phase, finBaseCol, finTipCol, accentRgb, contourCol)
 
-        // 5. TRUE 3D VOLUMETRIC 6×8 GOURAUD-SHADED TORSO MESH (Zero allocations, reuses bVert*!)
-        val lightX = 0.10f; val lightY = -0.90f; val lightZ = -0.42f
+        // 5. TRUE 3D VOLUMETRIC TORSO MESH
+        // GPU-Native Fast Path: Static 8×10 GPU VBO + vertex-shader spine bend + hardware Z-buffer + inverted-hull ink!
         val isCory = (mateKind == 6)
         val isGlass = (mateKind == 5)
+        val glassSilCol = withAlpha(accentRgb, if (aqPal.isAmoled) 168 else 185)
+        val edgeInk = if (isGlass) glassSilCol else contourCol
+        if (isGlass) {
+            val pearlHead = withAlpha(TimeOfDayPalette.lerpColor(0xFFE6EDF2.toInt(), aqPal.fogColor, fog * 0.4f), 200)
+            canvas.drawCircleColor(mateSx[1], mateSy[1], mateRy[1] * 0.78f, pearlHead)
+            val boneCol = withAlpha(0xFFFFFFFF.toInt(), if (aqPal.isAmoled) 190 else 215)
+            for (s in 1..4) {
+                canvas.drawLineColor(mateSx[s], mateSy[s], mateSx[s + 1], mateSy[s + 1], 0.85f, boneCol)
+                val rh = mateRy[s] * 0.72f
+                canvas.drawLineColor(mateSx[s] + ux * rh, mateSy[s] + uy * rh, mateSx[s] - ux * rh, mateSy[s] - uy * rh, 0.55f, withAlpha(boneCol, 155))
+            }
+        }
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            val hMul = when (mateKind) {
+                4 -> 1.32f
+                5 -> 0.64f
+                6 -> 1.15f
+                0, 2 -> 1.08f
+                else -> 0.92f
+            }
+            val wMul = when (mateKind) {
+                4 -> 1.08f
+                5 -> 0.52f
+                6 -> 1.48f
+                else -> 0.98f
+            }
+            g3d.drawMateTorsoGpu(
+                batcher = gBatch,
+                cx = cx, cy = cy, bodyLen = bodyLen, heightMul = hMul, widthMul = wMul,
+                fx = fx, fy = fy, fz = fz, ux = ux, uy = uy, uz = uz, rx = rx, ry = ry, rz = rz,
+                turnCurve = turnCurve, swimPhase = phase, wagAmp = wagAmp,
+                flatBelly = if (isCory) 0.56f else 1.0f,
+                speciesId = mateKind, alpha = bodyAlpha * (1f / 255f),
+                outlinePx = (0.78f * sc).coerceIn(0.68f, 1.45f),
+                primaryCol = primaryRgb, hiCol = hiRgb, darkCol = darkRgb,
+                accentCol = accentRgb, contourCol = edgeInk
+            )
+        } else {
+        // Software Canvas Fallback
+        val lightX = 0.10f; val lightY = -0.90f; val lightZ = -0.42f
         for (r in 0 until mateRings) {
             val sX = mateSx[r]; val sY = mateSy[r]; val sZ = mateSz[r]
             val hR = mateRy[r]; val wR = mateRx[r]
@@ -4757,22 +5015,8 @@ class AquariumBiotopeEngine {
             bQuadVisZ[j + 1] = keyZ
         }
 
-        // For Glass Catfish: draw glowing 3D internal pearlescent head capsule, spine & ribs INSIDE crystal body!
-        if (isGlass) {
-            val pearlHead = withAlpha(TimeOfDayPalette.lerpColor(0xFFE6EDF2.toInt(), aqPal.fogColor, fog * 0.4f), 200)
-            canvas.drawCircleColor(mateSx[1], mateSy[1], mateRy[1] * 0.78f, pearlHead)
-            val boneCol = withAlpha(0xFFFFFFFF.toInt(), if (aqPal.isAmoled) 190 else 215)
-            for (s in 1..4) {
-                canvas.drawLineColor(mateSx[s], mateSy[s], mateSx[s + 1], mateSy[s + 1], 0.85f, boneCol)
-                val rh = mateRy[s] * 0.72f
-                canvas.drawLineColor(mateSx[s] + ux * rh, mateSy[s] + uy * rh, mateSx[s] - ux * rh, mateSy[s] - uy * rh, 0.55f, withAlpha(boneCol, 155))
-            }
-        }
-
         // Render sorted 3D Gouraud body quads + occlusion-correct 3D silhouette ink!
         val silW = (0.78f * sc).coerceIn(0.68f, 1.45f)
-        val glassSilCol = withAlpha(accentRgb, if (aqPal.isAmoled) 168 else 185)
-        val edgeInk = if (isGlass) glassSilCol else contourCol
         for (v in 0 until visCount) {
             val qIdx = bQuadVisIdx[v]
             val s = qIdx / mateSectors
@@ -4796,6 +5040,7 @@ class AquariumBiotopeEngine {
                 if (s + 1 < mateRings - 1 && !bQuadFront[(s + 1) * mateSectors + k]) canvas.drawLineColor(bVertX[i1], bVertY[i1], bVertX[i2], bVertY[i2], silW, edgeInk)
             }
         }
+        } // end software fallback
 
         // Species 3D Surface Embellishments (Cardinal neon night glow / Galaxy Danio 3D gold stars)
         if (mateKind == 1 && (aqPal.isNight || aqPal.isAmoled)) {
@@ -5482,67 +5727,14 @@ class AquariumBiotopeEngine {
                 }
             }
             else -> {
-                // SPIDERWOOD OR TRANSIT PROFILE VIEW (tall ribbed dorsal sail + spotted scutes + snout bristles!)
-                // evalWoodMainAng points UP-LEFT (~-140 deg); +PI points DOWN-RIGHT (~+40 deg) so belly hugs top bark flush!
-                val angDeg = if (pleco.plane == SurfacePlane.WOOD) {
-                    (evalWoodMainAng(pleco.woodT) + PI.toFloat()) * (180f / PI.toFloat())
-                } else {
-                    atan2(pleco.endY - pleco.startY, pleco.endX - pleco.startX) * (180f / PI.toFloat())
-                }
-                canvas.rotate(angDeg)
-                if (pleco.plane == SurfacePlane.WOOD) canvas.scale(-pleco.woodDir, 1f)
-                else if (pleco.endX < pleco.startX) canvas.scale(1f, -1f)
-
-                // Tall ribbed triangular Bristlenose dorsal sail fin
-                shapePath.rewind()
-                shapePath.moveTo(1.5f * sc, -4.5f * sc)
-                shapePath.quadTo(-6.5f * sc, -17.5f * sc, -15.5f * sc, -4.0f * sc)
-                shapePath.close()
-                fillPaint.color = armorCol
-                canvas.drawPath(shapePath, fillPaint)
-                strokePaint.color = aqPal.contour
-                strokePaint.strokeWidth = 1.0f
-                canvas.drawPath(shapePath, strokePaint)
-                // Dorsal fin rays
-                strokePaint.color = withAlpha(spotCol, 140)
-                for (r in 0..3) {
-                    canvas.drawLine((-1f - r * 3.5f) * sc, -4.2f * sc, (-4.5f - r * 3.2f) * sc, (-12.5f + r * 1.4f) * sc, strokePaint)
-                }
-
-                // Armored teardrop torso + crescent tail
-                bodyPath.rewind()
-                bodyPath.moveTo(17.5f * sc, 1.5f * sc)
-                bodyPath.quadTo(4.0f * sc, -8.5f * sc, -17.5f * sc, -1.5f * sc)
-                bodyPath.lineTo(-26.5f * sc, -6.5f * sc + wag)
-                bodyPath.quadTo(-23.5f * sc, wag * 0.5f, -25.5f * sc, 5.5f * sc + wag)
-                bodyPath.lineTo(-17.0f * sc, 3.0f * sc)
-                bodyPath.quadTo(3.5f * sc, 5.8f * sc, 17.5f * sc, 1.5f * sc)
-                bodyPath.close()
-                fillPaint.color = armorCol
-                canvas.drawPath(bodyPath, fillPaint)
-                strokePaint.color = aqPal.contour
-                canvas.drawPath(bodyPath, strokePaint)
-
-                // Flared spotted pectoral fin
-                shapePath.rewind()
-                shapePath.moveTo(5.5f * sc, 3.0f * sc)
-                shapePath.quadTo(0f, 11.5f * sc, -6.5f * sc, 7.5f * sc)
-                shapePath.lineTo(-1.0f * sc, 3.2f * sc)
-                shapePath.close()
-                fillPaint.color = armorCol
-                canvas.drawPath(shapePath, fillPaint)
-                canvas.drawPath(shapePath, strokePaint)
-
-                // Pale cream carapace spots + bushy snout bristles
-                fillPaint.color = withAlpha(spotCol, 200)
-                val sx = floatArrayOf(-12f, -6f, 0f, 6f, 11f, -9f, 3f)
-                val sy = floatArrayOf(-1.2f, 1.0f, -2.2f, 0.5f, -1.0f, 1.6f, -0.5f)
-                for (k in sx.indices) canvas.drawCircle(sx[k] * sc, sy[k] * sc, 1.15f * sc, fillPaint)
-                strokePaint.color = spotCol
-                strokePaint.strokeWidth = 1.05f
-                canvas.drawLine(15.5f * sc, -0.5f * sc, 20.5f * sc, -3.5f * sc, strokePaint)
-                canvas.drawLine(16.2f * sc, 0.8f * sc, 21.2f * sc, -0.5f * sc, strokePaint)
-                canvas.drawLine(15.8f * sc, 2.0f * sc, 19.8f * sc, 3.8f * sc, strokePaint)
+                // TRUE 360° 3D VOLUMETRIC BRISTLENOSE PLECO ON SPIDERWOOD / TRANSIT (ZERO 2D FLIPS!)
+                canvas.restore()
+                drawCleanerStar3D(
+                    canvas = canvas, px = px, py = py, sc = sc, fog = fog.coerceAtMost(0.55f),
+                    yaw = pleco.yaw, pitch = pleco.pitch, turnCurve = pleco.turnCurve, phase = pleco.phase,
+                    isHillstream = false
+                )
+                return
             }
         }
         canvas.restore()
@@ -5643,43 +5835,193 @@ class AquariumBiotopeEngine {
                 canvas.drawCircle(3.4f * sc, -9.5f * sc, 1.15f * sc, fillPaint)
             }
             else -> {
-                // DRIFTWOOD OR TRANSIT PROFILE: Low domed golden stingray gliding tightly along spiderwood!
-                val angDeg = if (pleco.plane == SurfacePlane.WOOD) {
-                    evalWoodMainAng(pleco.woodT) * (180f / PI.toFloat())
-                } else {
-                    atan2(pleco.endY - pleco.startY, pleco.endX - pleco.startX) * (180f / PI.toFloat())
-                }
-                canvas.rotate(angDeg)
-                if (pleco.plane == SurfacePlane.WOOD) canvas.scale(pleco.woodDir, 1f)
-                else if (pleco.endX < pleco.startX) canvas.scale(1f, -1f)
-
-                // Low arched golden-spotted butterfly dome + flat hugging pectoral skirt
-                bodyPath.rewind()
-                bodyPath.moveTo(15.5f * sc, 2.4f * sc)
-                bodyPath.quadTo(3.5f * sc, -7.8f * sc, -13.5f * sc, -0.5f * sc)
-                bodyPath.lineTo(-22.5f * sc, -4.5f * sc + wag)
-                bodyPath.quadTo(-20.0f * sc, wag * 0.5f, -21.8f * sc, 4.2f * sc + wag)
-                bodyPath.lineTo(-13.2f * sc, 2.8f * sc)
-                bodyPath.quadTo(2.5f * sc, 4.2f * sc, 15.5f * sc, 2.4f * sc)
-                bodyPath.close()
-                fillPaint.color = goldDisc
-                canvas.drawPath(bodyPath, fillPaint)
-                strokePaint.color = aqPal.contour
-                strokePaint.strokeWidth = 0.95f
-                canvas.drawPath(bodyPath, strokePaint)
-
-                // Dark reticulated dorsal bars & eye
-                strokePaint.color = honeyDark
-                strokePaint.strokeWidth = (1.3f * sc).coerceIn(1.0f, 2.4f)
-                for (b in -2..2) {
-                    val bx = b * 4.8f * sc
-                    canvas.drawLine(bx, -3.5f * sc, bx - 1.5f * sc, 2.0f * sc, strokePaint)
-                }
-                fillPaint.color = 0xFF100E0C.toInt()
-                canvas.drawCircle(9.2f * sc, -1.2f * sc, 1.15f * sc, fillPaint)
+                // TRUE 360° 3D VOLUMETRIC HILLSTREAM BUTTERFLY LOACH ON SPIDERWOOD / TRANSIT (ZERO 2D FLIPS!)
+                canvas.restore()
+                drawCleanerStar3D(
+                    canvas = canvas, px = px, py = py, sc = sc, fog = fog,
+                    yaw = pleco.yaw, pitch = pleco.pitch, turnCurve = pleco.turnCurve, phase = pleco.phase,
+                    isHillstream = true
+                )
+                return
             }
         }
         canvas.restore()
+    }
+
+    private fun drawCleanerWing3D(
+        canvas: MinamoCanvas,
+        side: Float, isNear: Boolean, isHillstream: Boolean, sc: Float,
+        fx: Float, fy: Float, ux: Float, uy: Float, rx: Float, ry: Float,
+        phase: Float, primaryCol: Int, hiCol: Int, darkCol: Int, contourCol: Int
+    ) {
+        val wingSpan = (if (isHillstream) 12.5f else 9.2f) * sc
+        val wingLen = (if (isHillstream) 11.0f else 8.5f) * sc
+        val ripple = sin(phase * 1.4f + (if (side > 0f) 0f else 0.8f)) * 1.2f * sc
+        val r0x = mateSx[1] + rx * (side * 3.5f * sc) - ux * (1.2f * sc)
+        val r0y = mateSy[1] + ry * (side * 3.5f * sc) - uy * (1.2f * sc)
+        val r1x = mateSx[3] + rx * (side * 3.0f * sc) - ux * (1.2f * sc)
+        val r1y = mateSy[3] + ry * (side * 3.0f * sc) - uy * (1.2f * sc)
+        val t0x = r0x + rx * (side * wingSpan) - fx * (wingLen * 0.25f) - ux * (1.5f * sc - ripple)
+        val t0y = r0y + ry * (side * wingSpan) - fy * (wingLen * 0.25f) - uy * (1.5f * sc - ripple)
+        val t1x = r1x + rx * (side * wingSpan * 0.82f) - fx * (wingLen * 0.55f) - ux * (1.8f * sc + ripple)
+        val t1y = r1y + ry * (side * wingSpan * 0.82f) - fy * (wingLen * 0.55f) - uy * (1.8f * sc + ripple)
+        val cEdge = if (isNear) hiCol else darkCol
+        canvas.drawQuadGrad(r0x, r0y, primaryCol, t0x, t0y, cEdge, t1x, t1y, cEdge, r1x, r1y, darkCol)
+        canvas.drawLineColor(r0x, r0y, t0x, t0y, 0.85f, contourCol)
+        canvas.drawLineColor(t0x, t0y, t1x, t1y, 0.85f, contourCol)
+    }
+
+    private fun drawCleanerTail3D(
+        canvas: MinamoCanvas,
+        sc: Float, ux: Float, uy: Float, tailSpan: Float,
+        primaryCol: Int, hiCol: Int, darkCol: Int, contourCol: Int
+    ) {
+        val bx = mateSx[5]; val by = mateSy[5]
+        val tx = mateSx[6]; val ty = mateSy[6]
+        val mx = bx + (tx - bx) * 0.72f; val my = by + (ty - by) * 0.72f
+        val topX = tx + ux * tailSpan; val topY = ty + uy * tailSpan
+        val botX = tx - ux * tailSpan; val botY = ty - uy * tailSpan
+        canvas.drawQuadGrad(bx + ux * sc, by + uy * sc, primaryCol, topX, topY, hiCol, mx, my, darkCol, bx, by, primaryCol)
+        canvas.drawQuadGrad(bx, by, primaryCol, mx, my, darkCol, botX, botY, darkCol, bx - ux * sc, by - uy * sc, primaryCol)
+        canvas.drawLineColor(bx, by, topX, topY, 0.9f, contourCol)
+        canvas.drawLineColor(bx, by, botX, botY, 0.9f, contourCol)
+    }
+
+    /**
+     * True 360° 3D Volumetric Bristlenose Pleco & Hillstream Butterfly Loach Renderer (WOOD & TRANSIT):
+     * Uses our GPU-native static 3D mesh + hardware depth + inverted-hull silhouette + paired 3D splayed
+     * pectoral wings, tall ribbed 3D dorsal sail, 3D crescent tail, paired 3D eyes, and 3D snout bristles!
+     * ZERO `canvas.scale(-1, 1)` 2D flips & ZERO per-frame allocations!
+     */
+    private fun drawCleanerStar3D(
+        canvas: MinamoCanvas,
+        px: Float, py: Float, sc: Float, fog: Float,
+        yaw: Float, pitch: Float, turnCurve: Float, phase: Float,
+        isHillstream: Boolean
+    ) {
+        val cp = cos(pitch)
+        val fx = cos(yaw) * cp
+        val fy = sin(pitch)
+        val fz = sin(yaw) * cp
+
+        val uxRaw = fy * fx
+        val uyRaw = -(1f - fy * fy)
+        val uzRaw = fy * fz
+        val uLen = sqrtSafe(uxRaw * uxRaw + uyRaw * uyRaw + uzRaw * uzRaw).coerceAtLeast(0.001f)
+        val ux = uxRaw / uLen; val uy = uyRaw / uLen; val uz = uzRaw / uLen
+
+        var rx = fy * uz - fz * uy
+        var ry = fz * ux - fx * uz
+        var rz = fx * uy - fy * ux
+        val rLen = sqrtSafe(rx * rx + ry * ry + rz * rz).coerceAtLeast(0.001f)
+        rx /= rLen; ry /= rLen; rz /= rLen
+
+        val bodyLen = (if (isHillstream) 29.0f else 33.5f) * sc
+        val wagAmp = if (isHillstream) 0.08f else 0.10f
+        for (i in 0..6) {
+            val u = if (i <= 5) (i / 5f) else 1.36f
+            val along = (0.48f - u) * bodyLen
+            val bend = (turnCurve * 0.24f * (u - 0.30f) * (u - 0.30f) + sin(phase - u * 2.8f) * wagAmp * u * u) * bodyLen
+            mateSx[i] = px + fx * along + rx * bend
+            mateSy[i] = py + fy * along + ry * bend
+            mateSz[i] = fz * along + rz * bend
+        }
+
+        val primaryCol = if (isHillstream) {
+            TimeOfDayPalette.lerpColor(0xFFD8AE5A.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        } else {
+            TimeOfDayPalette.lerpColor(0xFF4F463C.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        }
+        val hiCol = if (isHillstream) {
+            TimeOfDayPalette.lerpColor(0xFFF6DC96.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        } else {
+            TimeOfDayPalette.lerpColor(0xFF8C7D68.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        }
+        val darkCol = if (isHillstream) {
+            TimeOfDayPalette.lerpColor(0xFF42301C.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        } else {
+            TimeOfDayPalette.lerpColor(0xFF28221C.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        }
+        val bellyCol = if (isHillstream) {
+            TimeOfDayPalette.lerpColor(0xFFF2E8D2.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        } else {
+            TimeOfDayPalette.lerpColor(0xFFD2C4A8.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        }
+        val spotCol = TimeOfDayPalette.lerpColor(0xFFC8B894.toInt(), aqPal.fogColor, fog) or (0xFF shl 24)
+        val contourCol = withAlpha(aqPal.contour, 220)
+        val tailInFront = mateSz[6] < mateSz[1]
+        val rightIsFar = rz > 0f
+        val tailSpan = (if (isHillstream) 4.8f else 6.2f) * sc
+
+        if (!tailInFront) drawCleanerTail3D(canvas, sc, ux, uy, tailSpan, primaryCol, hiCol, darkCol, contourCol)
+        drawCleanerWing3D(canvas, if (rightIsFar) 1f else -1f, false, isHillstream, sc, fx, fy, ux, uy, rx, ry, phase, primaryCol, hiCol, darkCol, contourCol)
+
+        if (!isHillstream) {
+            val d0x = mateSx[2] + ux * (3.2f * sc); val d0y = mateSy[2] + uy * (3.2f * sc)
+            val d1x = mateSx[4] + ux * (2.2f * sc); val d1y = mateSy[4] + uy * (2.2f * sc)
+            val dt0x = mateSx[2] + ux * (13.8f * sc) - fx * (5.2f * sc)
+            val dt0y = mateSy[2] + uy * (13.8f * sc) - fy * (5.2f * sc)
+            val dt1x = mateSx[4] + ux * (9.5f * sc) - fx * (4.0f * sc)
+            val dt1y = mateSy[4] + uy * (9.5f * sc) - fy * (4.0f * sc)
+            canvas.drawQuadGrad(d0x, d0y, primaryCol, dt0x, dt0y, hiCol, dt1x, dt1y, darkCol, d1x, d1y, primaryCol)
+            canvas.drawLineColor(d0x, d0y, dt0x, dt0y, 0.95f, contourCol)
+            canvas.drawLineColor(dt0x, dt0y, dt1x, dt1y, 0.95f, contourCol)
+            canvas.drawLineColor(d0x + (d1x - d0x) * 0.45f, d0y + (d1y - d0y) * 0.45f, dt0x + (dt1x - dt0x) * 0.45f, dt0y + (dt1y - dt0y) * 0.45f, 0.78f, withAlpha(spotCol, 155))
+        }
+
+        val g3d = canvas.gles3d
+        val gBatch = canvas.glesBatcher
+        if (g3d != null && gBatch != null && g3d.isReady) {
+            g3d.drawMateTorsoGpu(
+                batcher = gBatch,
+                cx = px, cy = py, bodyLen = bodyLen,
+                heightMul = if (isHillstream) 0.56f else 0.78f,
+                widthMul = if (isHillstream) 2.15f else 1.62f,
+                fx = fx, fy = fy, fz = fz, ux = ux, uy = uy, uz = uz, rx = rx, ry = ry, rz = rz,
+                turnCurve = turnCurve, swimPhase = phase, wagAmp = wagAmp,
+                flatBelly = if (isHillstream) 0.24f else 0.34f,
+                speciesId = 7, alpha = 1.0f, outlinePx = (1.05f * sc).coerceIn(0.85f, 1.8f),
+                primaryCol = primaryCol, hiCol = hiCol, darkCol = darkCol,
+                accentCol = bellyCol, contourCol = contourCol
+            )
+        } else {
+            fillPaint.color = primaryCol
+            canvas.drawOval(px - bodyLen * 0.42f, py - 5.5f * sc, px + bodyLen * 0.42f, py + 4.5f * sc, fillPaint)
+        }
+
+        val visSide = if (rz <= 0f) 1f else -1f
+        val markCol = if (isHillstream) withAlpha(darkCol, 195) else withAlpha(spotCol, 195)
+        for (st in 1..4) {
+            val mx = mateSx[st] + rx * (visSide * (if (isHillstream) 3.8f else 2.8f) * sc) + ux * (1.8f * sc)
+            val my = mateSy[st] + ry * (visSide * (if (isHillstream) 3.8f else 2.8f) * sc) + uy * (1.8f * sc)
+            canvas.drawCircleColor(mx, my, (if (isHillstream) 1.35f else 1.1f) * sc, markCol)
+        }
+        val eyeR = 1.35f * sc
+        for (sIdx in 0..1) {
+            val side = if (sIdx == 0) -1f else 1f
+            val enz = rz * (side * 0.72f) + uz * 0.55f + fz * 0.30f
+            val eyeVis = ((0.16f - enz) / 0.28f).coerceIn(0f, 1f)
+            if (eyeVis > 0.05f) {
+                val ex = mateSx[1] + rx * (side * (if (isHillstream) 4.2f else 3.8f) * sc) + ux * (2.6f * sc)
+                val ey = mateSy[1] + ry * (side * (if (isHillstream) 4.2f else 3.8f) * sc) + uy * (2.6f * sc)
+                val aE = (eyeVis * 255f).toInt()
+                canvas.drawCircleColor(ex, ey, eyeR, withAlpha(0xFF100E0C.toInt(), aE))
+                canvas.drawCircleColor(ex + eyeR * 0.25f, ey - eyeR * 0.25f, eyeR * 0.34f, withAlpha(0xE6FFFFFF.toInt(), aE))
+            }
+        }
+        if (!isHillstream) {
+            for (b in -2..2) {
+                val bf = b * 0.5f
+                val b0x = mateSx[0] + rx * (bf * 2.2f * sc)
+                val b0y = mateSy[0] + ry * (bf * 2.2f * sc)
+                val b1x = b0x + fx * (4.6f * sc) + rx * (bf * 3.2f * sc) + ux * ((1.2f - abs(bf)) * 2.4f * sc)
+                val b1y = b0y + fy * (4.6f * sc) + ry * (bf * 3.2f * sc) + uy * ((1.2f - abs(bf)) * 2.4f * sc)
+                canvas.drawLineColor(b0x, b0y, b1x, b1y, 1.0f, spotCol)
+            }
+        }
+
+        drawCleanerWing3D(canvas, if (rightIsFar) -1f else 1f, true, isHillstream, sc, fx, fy, ux, uy, rx, ry, phase, primaryCol, hiCol, darkCol, contourCol)
+        if (tailInFront) drawCleanerTail3D(canvas, sc, ux, uy, tailSpan, primaryCol, hiCol, darkCol, contourCol)
     }
 
     private fun drawCorydoras(canvas: MinamoCanvas, c: CoryCatfish) {
@@ -5699,26 +6041,57 @@ class AquariumBiotopeEngine {
         )
     }
 
+    private fun drawShrimpLegs3D(
+        canvas: MinamoCanvas,
+        side: Float, isNear: Boolean, sc: Float, phase: Float, legWigAmp: Float,
+        fx: Float, fy: Float, ux: Float, uy: Float, rx: Float, ry: Float,
+        rubyHi: Int, rubyShade: Int
+    ) {
+        val lCol = withAlpha(if (isNear) rubyHi else rubyShade, if (isNear) 225 else 165)
+        for (l in 1..3) {
+            val wig = sin(phase * 2.2f + l * 1.4f + (if (side > 0f) 0f else 1.5f)) * legWigAmp
+            val rX = mateSx[l] + rx * (side * 1.6f * sc) - ux * (1.2f * sc)
+            val rY = mateSy[l] + ry * (side * 1.6f * sc) - uy * (1.2f * sc)
+            val kX = rX + rx * (side * 1.8f * sc) + fx * (0.9f * sc) - ux * (2.0f * sc)
+            val kY = rY + ry * (side * 1.8f * sc) + fy * (0.9f * sc) - uy * (2.0f * sc)
+            val fX = kX + fx * (0.6f * sc + wig * 0.7f) - ux * (2.2f * sc - abs(wig) * 0.35f)
+            val fY = kY + fy * (0.6f * sc + wig * 0.7f) - uy * (2.2f * sc - abs(wig) * 0.35f)
+            canvas.drawLineColor(rX, rY, kX, kY, 0.75f * sc, lCol)
+            canvas.drawLineColor(kX, kY, fX, fY, 0.68f * sc, lCol)
+        }
+    }
+
+    private fun drawShrimpTail3D(
+        canvas: MinamoCanvas, sc: Float,
+        fx: Float, fy: Float, ux: Float, uy: Float, rx: Float, ry: Float,
+        rubyCol: Int, rubyHi: Int, rubyShade: Int, contourCol: Int
+    ) {
+        val bx = mateSx[4]; val by = mateSy[4]
+        val tx = mateSx[5] - fx * (3.4f * sc) - ux * (1.8f * sc)
+        val ty = mateSy[5] - fy * (3.4f * sc) - uy * (1.8f * sc)
+        val sp = 2.4f * sc
+        canvas.drawQuadGrad(bx, by, rubyCol, tx + rx * sp, ty + ry * sp, rubyHi, tx - rx * sp, ty - ry * sp, rubyHi, bx - ux * (1.4f * sc), by - uy * (1.4f * sc), rubyShade)
+        canvas.drawLineColor(bx, by, tx + rx * sp, ty + ry * sp, 0.72f, contourCol)
+        canvas.drawLineColor(bx, by, tx - rx * sp, ty - ry * sp, 0.72f, contourCol)
+    }
+
+    /**
+     * True 360° 3D Articulated Cherry / Blue Dream / Crystal Red Bee Shrimp Renderer:
+     * ZERO `canvas.scale(s.dir, 1f)` 2D flips, ZERO `MinamoPath` Bezier curves, ZERO per-frame allocations!
+     */
     private fun drawCherryShrimp(canvas: MinamoCanvas, s: CherryShrimp) {
         val sx: Float
         val sy: Float
-        val angDeg: Float
         if (s.hopProgress > 0f) {
             val u = s.hopProgress.coerceIn(0f, 1f)
             sx = s.hopStartX + (s.hopEndX - s.hopStartX) * u
-            sy = s.hopStartY + (s.hopEndY - s.hopStartY) * u - sin(u * PI.toFloat()) * (tankH * 0.046f)
-            angDeg = -20f * cos(u * PI.toFloat()) * s.dir
+            sy = s.hopStartY + (s.hopEndY - s.hopStartY) * u - sin(u * PI.toFloat()) * (tankH * 0.052f)
         } else {
-            sx = evalShrimpHomeX(s.homeKind, s.t) + if (s.homeKind >= 2) sin(simTime * 0.45f + s.phase) * tankW * 0.010f else 0f
+            sx = evalShrimpHomeX(s.homeKind, s.t) + s.grazeOffX
             sy = evalShrimpHomeY(s.homeKind, s.t)
-            angDeg = when (s.homeKind) {
-                0 -> evalWoodMainAng(s.t) * (180f / PI.toFloat()) * 0.45f
-                1 -> evalWoodUpperAng(s.t) * (180f / PI.toFloat()) * 0.45f
-                else -> 0f
-            }
         }
 
-        val sc = (tankW * 0.0023f).coerceIn(0.80f, 2.4f) * perspScale(s.zDepth)
+        val sc = (tankW * 0.0024f).coerceIn(0.84f, 2.5f) * perspScale(s.zDepth)
         val fog = depthFog(s.zDepth)
         val baseHex = when (activeShrimpMorph) {
             ShrimpMorph.RED_CHERRY -> 0xFFE83E2E.toInt()
@@ -5726,89 +6099,111 @@ class AquariumBiotopeEngine {
             ShrimpMorph.CRYSTAL_RED_BEE -> 0xFFF7F2EC.toInt()
         }
         val hiHex = when (activeShrimpMorph) {
-            ShrimpMorph.RED_CHERRY -> 0xFFFF8C76.toInt()
+            ShrimpMorph.RED_CHERRY -> 0xFFFF9880.toInt()
             ShrimpMorph.BLUE_DREAM -> 0xFF72C6FF.toInt()
             ShrimpMorph.CRYSTAL_RED_BEE -> 0xFFE6322A.toInt()
         }
-        val rubyCol = withAlpha(TimeOfDayPalette.lerpColor(baseHex, aqPal.fogColor, fog), 235)
-        val rubyHi = withAlpha(TimeOfDayPalette.lerpColor(hiHex, aqPal.fogColor, fog), 220)
+        val rubyCol = withAlpha(TimeOfDayPalette.lerpColor(baseHex, aqPal.fogColor, fog), 238)
+        val rubyHi = withAlpha(TimeOfDayPalette.lerpColor(hiHex, aqPal.fogColor, fog), 232)
+        val rubyShade = withAlpha(TimeOfDayPalette.lerpColor(baseHex, aqPal.contour, 0.42f), 238)
+        val beeBandBot = withAlpha(TimeOfDayPalette.lerpColor(hiHex, aqPal.contour, 0.35f), 235)
+        val contourCol = withAlpha(aqPal.contour, 205)
 
-        canvas.save()
-        canvas.translate(sx, sy)
-        canvas.rotate(angDeg)
-        canvas.scale(s.dir, 1f)
+        val cp = cos(s.pitch)
+        val fx = cos(s.yaw) * cp
+        val fy = sin(s.pitch)
+        val fz = sin(s.yaw) * cp
+        val uxRaw = fy * fx
+        val uyRaw = -(1f - fy * fy)
+        val uzRaw = fy * fz
+        val uLen = sqrtSafe(uxRaw * uxRaw + uyRaw * uyRaw + uzRaw * uzRaw).coerceAtLeast(0.001f)
+        val ux = uxRaw / uLen; val uy = uyRaw / uLen; val uz = uzRaw / uLen
+        var rx = fy * uz - fz * uy
+        var ry = fz * ux - fx * uz
+        var rz = fx * uy - fy * ux
+        val rLen = sqrtSafe(rx * rx + ry * ry + rz * rz).coerceAtLeast(0.001f)
+        rx /= rLen; ry /= rLen; rz /= rLen
 
-        // Fanned Uropod Tail
-        shapePath.rewind()
-        shapePath.moveTo(-6.2f * sc, 0.2f * sc)
-        shapePath.lineTo(-10.5f * sc, 1.5f * sc)
-        shapePath.lineTo(-9.2f * sc, 3.8f * sc)
-        shapePath.lineTo(-5.5f * sc, 1.8f * sc)
-        shapePath.close()
-        fillPaint.color = rubyHi
-        canvas.drawPath(shapePath, fillPaint)
+        val bodyLen = 15.8f * sc
+        for (i in 0..5) {
+            val u = i / 5f
+            val along = (0.48f - u) * bodyLen
+            val archUp = sin(u * PI.toFloat()) * (3.1f * sc) - u * u * (1.2f * sc)
+            val bend = (s.turnCurve * 0.28f * (u - 0.30f) * (u - 0.30f)) * bodyLen
+            mateSx[i] = sx + fx * along + ux * archUp + rx * bend
+            mateSy[i] = sy + fy * along + uy * archUp + ry * bend
+            mateSz[i] = fz * along + uz * archUp + rz * bend
+        }
+        val tailInFront = mateSz[5] < mateSz[0]
+        val rightIsFar = rz > 0f
+        val legWigAmp = if (s.hopProgress > 0f) 1.8f * sc else 1.15f * sc
 
-        // Multi-Segment Arched Translucent Ruby Carapace (Head + 4 Abdomen Plates!)
-        bodyPath.rewind()
-        bodyPath.moveTo(7.8f * sc, -0.2f * sc)
-        bodyPath.cubicTo(4.2f * sc, -4.6f * sc, -1.8f * sc, -4.4f * sc, -6.8f * sc, 0.4f * sc)
-        bodyPath.quadTo(-1.2f * sc, 2.2f * sc, 7.8f * sc, -0.2f * sc)
-        bodyPath.close()
-        fillPaint.color = rubyCol
-        canvas.drawPath(bodyPath, fillPaint)
+        if (!tailInFront) drawShrimpTail3D(canvas, sc, fx, fy, ux, uy, rx, ry, rubyCol, rubyHi, rubyShade, contourCol)
+        drawShrimpLegs3D(canvas, if (rightIsFar) 1f else -1f, false, sc, s.phase, legWigAmp, fx, fy, ux, uy, rx, ry, rubyHi, rubyShade)
 
-        // Pale dorsal highlight stripe (or bold candy-cane crimson bands on Crystal Red Bee Shrimps!)
-        if (activeShrimpMorph == ShrimpMorph.CRYSTAL_RED_BEE) {
-            strokePaint.color = rubyHi
-            strokePaint.strokeWidth = (2.1f * sc).coerceIn(1.3f, 4.0f)
-            canvas.drawLine(3.8f * sc, -3.2f * sc, 2.6f * sc, 1.2f * sc, strokePaint)
-            canvas.drawLine(-1.2f * sc, -3.4f * sc, -2.0f * sc, 1.2f * sc, strokePaint)
-            canvas.drawLine(-5.2f * sc, -1.4f * sc, -5.8f * sc, 1.0f * sc, strokePaint)
-        } else {
-            strokePaint.color = rubyHi
-            strokePaint.strokeWidth = 1.0f * sc
-            detailPath.rewind()
-            detailPath.moveTo(5.2f * sc, -1.8f * sc)
-            detailPath.quadTo(0.8f * sc, -3.5f * sc, -4.5f * sc, -0.8f * sc)
-            canvas.drawPath(detailPath, strokePaint)
+        val isBee = (activeShrimpMorph == ShrimpMorph.CRYSTAL_RED_BEE)
+        for (i in 0..4) {
+            kuhliSegOrder[i] = i
+            kuhliSegZ[i] = (mateSz[i] + mateSz[i + 1]) * 0.5f
+        }
+        for (i in 1..4) {
+            val kIdx = kuhliSegOrder[i]; val kZ = kuhliSegZ[kIdx]
+            var j = i - 1
+            while (j >= 0 && kuhliSegZ[kuhliSegOrder[j]] < kZ) {
+                kuhliSegOrder[j + 1] = kuhliSegOrder[j]
+                j--
+            }
+            kuhliSegOrder[j + 1] = kIdx
+        }
+        for (ord in 0..4) {
+            val i = kuhliSegOrder[ord]
+            val r0 = shrimpSegR[i] * sc; val r1 = shrimpSegR[i + 1] * sc
+            val isRedBand = isBee && (i == 1 || i == 3)
+            val cMid = if (isRedBand) rubyHi else rubyCol
+            val cBot = if (isRedBand) beeBandBot else rubyShade
+            val t0x = mateSx[i] + ux * r0; val t0y = mateSy[i] + uy * r0
+            val t1x = mateSx[i + 1] + ux * r1; val t1y = mateSy[i + 1] + uy * r1
+            val b0x = mateSx[i] - ux * (r0 * 0.85f); val b0y = mateSy[i] - uy * (r0 * 0.85f)
+            val b1x = mateSx[i + 1] - ux * (r1 * 0.85f); val b1y = mateSy[i + 1] - uy * (r1 * 0.85f)
+            canvas.drawQuadGrad(t0x, t0y, rubyHi, t1x, t1y, rubyHi, mateSx[i + 1], mateSy[i + 1], cMid, mateSx[i], mateSy[i], cMid)
+            canvas.drawQuadGrad(mateSx[i], mateSy[i], cMid, mateSx[i + 1], mateSy[i + 1], cMid, b1x, b1y, cBot, b0x, b0y, cBot)
+            canvas.drawLineColor(t0x, t0y, t1x, t1y, 0.72f, contourCol)
+            canvas.drawLineColor(b0x, b0y, b1x, b1y, 0.68f, contourCol)
+            if (i in 1..3) {
+                canvas.drawLineColor(t1x, t1y, b1x, b1y, 0.62f, withAlpha(contourCol, 145))
+            }
         }
 
-        strokePaint.color = aqPal.contour
-        strokePaint.strokeWidth = 0.72f
-        canvas.drawPath(bodyPath, strokePaint)
-        for (seg in 0..2) {
-            val segX = (2.4f - seg * 2.5f) * sc
-            canvas.drawLine(segX, -3.0f * sc, segX - 0.8f * sc, 1.2f * sc, strokePaint)
+        val eyeR = 0.92f * sc
+        for (sIdx in 0..1) {
+            val side = if (sIdx == 0) -1f else 1f
+            val enz = rz * (side * 0.85f) + uz * 0.35f + fz * 0.35f
+            val eyeVis = ((0.16f - enz) / 0.28f).coerceIn(0f, 1f)
+            if (eyeVis > 0.05f) {
+                val ex = mateSx[0] + fx * (0.4f * sc) + rx * (side * 1.35f * sc) + ux * (1.15f * sc)
+                val ey = mateSy[0] + fy * (0.4f * sc) + ry * (side * 1.35f * sc) + uy * (1.15f * sc)
+                val aE = (eyeVis * 255f).toInt()
+                canvas.drawCircleColor(ex, ey, eyeR, withAlpha(0xFF0E0C0C.toInt(), aE))
+                canvas.drawCircleColor(ex + eyeR * 0.25f, ey - eyeR * 0.25f, eyeR * 0.32f, withAlpha(0xEEFFFFFF.toInt(), aE))
+            }
         }
 
-        // Articulated bent walking legs & fluttering abdominal swimmerets
-        val legWig = sin(s.phase * 2.4f) * 1.1f * sc
-        strokePaint.color = rubyHi
-        strokePaint.strokeWidth = 0.75f * sc
-        for (l in 0..3) {
-            val lx = (5.0f - l * 2.4f) * sc
-            val tipX = lx + (if (l % 2 == 0) legWig else -legWig)
-            canvas.drawLine(lx, 1.0f * sc, lx + 0.8f * sc, 2.8f * sc, strokePaint)
-            canvas.drawLine(lx + 0.8f * sc, 2.8f * sc, tipX, 4.4f * sc, strokePaint)
+        val antCol = withAlpha(0xFFFFE4D8.toInt(), if (fog > 0.3f) 145 else 210)
+        for (sSide in -1..1 step 2) {
+            val sf = sSide.toFloat()
+            val antWave = sin(s.phase + sf * 0.9f) * 1.9f * sc
+            val a0x = mateSx[0] + rx * (sf * 0.8f * sc) + ux * (0.4f * sc)
+            val a0y = mateSy[0] + ry * (sf * 0.8f * sc) + uy * (0.4f * sc)
+            val a1x = a0x + fx * (5.2f * sc) + rx * (sf * 2.6f * sc) + ux * (3.2f * sc + antWave * 0.4f)
+            val a1y = a0y + fy * (5.2f * sc) + ry * (sf * 2.6f * sc) + uy * (3.2f * sc + antWave * 0.4f)
+            val a2x = a1x + fx * (4.8f * sc) + rx * (sf * 3.2f * sc) + ux * (0.8f * sc + antWave)
+            val a2y = a1y + fy * (4.8f * sc) + ry * (sf * 3.2f * sc) + uy * (0.8f * sc + antWave)
+            canvas.drawLineColor(a0x, a0y, a1x, a1y, 0.78f, antCol)
+            canvas.drawLineColor(a1x, a1y, a2x, a2y, 0.65f, withAlpha(antCol, 155))
         }
 
-        // Twin long sweeping translucent whip antennae!
-        val antWave = sin(s.phase) * 1.8f * sc
-        strokePaint.color = withAlpha(0xFFFFE4D8.toInt(), if (fog > 0.3f) 140 else 205)
-        strokePaint.strokeWidth = 0.78f
-        detailPath.rewind()
-        detailPath.moveTo(7.4f * sc, -0.6f * sc)
-        detailPath.quadTo(12.2f * sc, -4.8f * sc, 16.5f * sc, -3.4f * sc + antWave)
-        canvas.drawPath(detailPath, strokePaint)
-        detailPath.rewind()
-        detailPath.moveTo(7.0f * sc, 0.2f * sc)
-        detailPath.quadTo(11.5f * sc, -2.2f * sc, 14.8f * sc, -0.2f * sc - antWave * 0.7f)
-        canvas.drawPath(detailPath, strokePaint)
-
-        // Bright dark stalked eye dot
-        fillPaint.color = 0xFF100E0E.toInt()
-        canvas.drawCircle(6.2f * sc, -1.2f * sc, 0.88f * sc, fillPaint)
-        canvas.restore()
+        drawShrimpLegs3D(canvas, if (rightIsFar) -1f else 1f, true, sc, s.phase, legWigAmp, fx, fy, ux, uy, rx, ry, rubyHi, rubyShade)
+        if (tailInFront) drawShrimpTail3D(canvas, sc, fx, fy, ux, uy, rx, ry, rubyCol, rubyHi, rubyShade, contourCol)
     }
 
     private fun drawMysterySnail(canvas: MinamoCanvas) {
@@ -5915,15 +6310,17 @@ class AquariumBiotopeEngine {
             val wIdx = (frac * (waveN - 1)).roundToInt().coerceIn(0, waveN - 1)
             val fy = waterY + waveH[wIdx]
 
-            strokePaint.color = 0x7284B494
-            strokePaint.strokeWidth = 0.9f
             for (r in -1..1) {
                 val sway = sin(simTime * 1.0f + i + r * 0.8f) * (tankW * 0.012f)
                 val rootLen = tankH * (0.092f + (i % 2) * 0.036f)
-                detailPath.rewind()
-                detailPath.moveTo(fx + r * padRx * 0.36f, fy + padRy)
-                detailPath.quadTo(fx + r * padRx * 0.45f + sway * 0.5f, fy + rootLen * 0.55f, fx + r * padRx * 0.55f + sway, fy + rootLen)
-                canvas.drawPath(detailPath, strokePaint)
+                val r0x = fx + r * padRx * 0.36f
+                val r0y = fy + padRy
+                val r1x = fx + r * padRx * 0.45f + sway * 0.5f
+                val r1y = fy + rootLen * 0.55f
+                val r2x = fx + r * padRx * 0.55f + sway
+                val r2y = fy + rootLen
+                canvas.drawLineColor(r0x, r0y, r1x, r1y, 0.9f, 0x7284B494)
+                canvas.drawLineColor(r1x, r1y, r2x, r2y, 0.8f, 0x5E84B494)
             }
 
             val rx = padRx * (0.95f + (i % 2) * 0.28f)

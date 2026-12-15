@@ -36,18 +36,29 @@ import kotlin.math.sqrt
  */
 internal class Gles2dBatcher {
 
-    private var program = 0
-    private var aPosLoc = -1
-    private var aUvLoc = -1
-    private var aModeLoc = -1
-    private var aColorLoc = -1
-    private var uScreenSizeLoc = -1
+    // 2 Dedicated Mali-Optimal Shaders:
+    // - PROG_TEX: ZERO-branch, ZERO-discard textured shader (full Early-Z/FPK on 3.55M px backdrop & sprites!)
+    // - PROG_VEC: Unified solid + Gouraud + analytic-SDF vector shader (ZERO flushes between quads, lines & circles!)
+    private var progVec = 0
+    private var progTex = 0
+    private var uScreenVecLoc = -1
+    private var uScreenTexLoc = -1
     private var uTexLoc = -1
+    private var activeProg = -1 // 0=vec, 1=tex
+    private var currentBoundProg = -1
 
-    // 2-slot ping-pong streaming VBO + EBO (prevents GPU pipeline stalls & eliminates Mali client-array copies!)
-    private val vboIds = IntArray(2)
-    private val eboIds = IntArray(2)
-    private var bufferSlot = 0
+    // Fixed vertex attribute locations shared identically across both shaders
+    private val attrPos = 0
+    private val attrUv = 1
+    private val attrMode = 2
+    private val attrColor = 3
+
+    // 16 compact rotating VBO/EBO slots (16 × 120KB = 1.9MB total VRAM!)
+    // Each flush targets a fresh unreferenced VBO with glBufferData orphaning -> ZERO Mali CoW ghosting stalls!
+    private val slotCount = 16
+    private val vboIds = IntArray(slotCount)
+    private val eboIds = IntArray(slotCount)
+    private var slotCursor = 0
 
     private var screenW = 1080f
     private var screenH = 2400f
@@ -55,8 +66,8 @@ internal class Gles2dBatcher {
     private var screenHInt = 2400
 
     // Packed 24-byte vertex (6 ints: x, y, u, v, mode, premulRgba) + 16-bit indices (zero per-frame GC!)
-    private val maxVerts = 16_384
-    private val maxIndices = 49_152
+    private val maxVerts = 4_096
+    private val maxIndices = 12_288
     private val strideInts = 6
     private val strideBytes = strideInts * 4
     private val vertArray = IntArray(maxVerts * strideInts)
@@ -142,47 +153,54 @@ internal class Gles2dBatcher {
         return (a shl 24) or (pb shl 16) or (pg shl 8) or pr
     }
 
-    fun ensureGlInitialized(): Boolean {
-        if (program != 0) return true
-        val vs = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
-        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
-        if (vs == 0 || fs == 0) return false
-
+    private fun linkBatchProgram(vsSrc: String, fsSrc: String): Int {
+        val vs = compileShader(GLES20.GL_VERTEX_SHADER, vsSrc)
+        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSrc)
+        if (vs == 0 || fs == 0) {
+            if (vs != 0) GLES20.glDeleteShader(vs)
+            if (fs != 0) GLES20.glDeleteShader(fs)
+            return 0
+        }
         val prog = GLES20.glCreateProgram()
         GLES20.glAttachShader(prog, vs)
         GLES20.glAttachShader(prog, fs)
+        GLES20.glBindAttribLocation(prog, attrPos, "aPos")
+        GLES20.glBindAttribLocation(prog, attrUv, "aUv")
+        GLES20.glBindAttribLocation(prog, attrMode, "aMode")
+        GLES20.glBindAttribLocation(prog, attrColor, "aColor")
         GLES20.glLinkProgram(prog)
         GLES20.glDeleteShader(vs)
         GLES20.glDeleteShader(fs)
-
         val status = IntArray(1)
         GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, status, 0)
         if (status[0] == 0) {
             Log.e(TAG, "Program link failed: ${GLES20.glGetProgramInfoLog(prog)}")
             GLES20.glDeleteProgram(prog)
+            return 0
+        }
+        return prog
+    }
+
+    fun ensureGlInitialized(): Boolean {
+        if (progVec != 0) return true
+        val pv = linkBatchProgram(VS_VEC, FS_VEC)
+        val pt = linkBatchProgram(VS_TEX, FS_TEX)
+        if (pv == 0 || pt == 0) {
+            if (pv != 0) GLES20.glDeleteProgram(pv)
+            if (pt != 0) GLES20.glDeleteProgram(pt)
             return false
         }
+        progVec = pv
+        progTex = pt
+        uScreenVecLoc = GLES20.glGetUniformLocation(pv, "uScreenSize")
+        uScreenTexLoc = GLES20.glGetUniformLocation(pt, "uScreenSize")
+        uTexLoc = GLES20.glGetUniformLocation(pt, "uTex")
 
-        program = prog
-        aPosLoc = GLES20.glGetAttribLocation(prog, "aPos")
-        aUvLoc = GLES20.glGetAttribLocation(prog, "aUv")
-        aModeLoc = GLES20.glGetAttribLocation(prog, "aMode")
-        aColorLoc = GLES20.glGetAttribLocation(prog, "aColor")
-        uScreenSizeLoc = GLES20.glGetUniformLocation(prog, "uScreenSize")
-        uTexLoc = GLES20.glGetUniformLocation(prog, "uTex")
-
-        GLES20.glGenBuffers(2, vboIds, 0)
-        GLES20.glGenBuffers(2, eboIds, 0)
-        // Pre-allocate fixed-size ping-pong GPU streaming buffers ONCE (zero per-frame kernel page allocs!)
-        for (i in 0 until 2) {
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboIds[i])
-            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, maxVerts * strideBytes, null, GLES20.GL_STREAM_DRAW)
-            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, eboIds[i])
-            GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, maxIndices * 2, null, GLES20.GL_STREAM_DRAW)
-        }
+        GLES20.glGenBuffers(slotCount, vboIds, 0)
+        GLES20.glGenBuffers(slotCount, eboIds, 0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
-        bufferSlot = 0
+        slotCursor = 0
         return true
     }
 
@@ -193,25 +211,22 @@ internal class Gles2dBatcher {
                 val arr = intArrayOf(glyphAtlasTex)
                 GLES20.glDeleteTextures(1, arr, 0)
             }
-            if (vboIds[0] != 0 || vboIds[1] != 0) {
-                GLES20.glDeleteBuffers(2, vboIds, 0)
-            }
-            if (eboIds[0] != 0 || eboIds[1] != 0) {
-                GLES20.glDeleteBuffers(2, eboIds, 0)
-            }
-            if (program != 0) GLES20.glDeleteProgram(program)
+            if (vboIds[0] != 0) GLES20.glDeleteBuffers(slotCount, vboIds, 0)
+            if (eboIds[0] != 0) GLES20.glDeleteBuffers(slotCount, eboIds, 0)
+            if (progVec != 0) GLES20.glDeleteProgram(progVec)
+            if (progTex != 0) GLES20.glDeleteProgram(progTex)
         }
-        vboIds[0] = 0; vboIds[1] = 0
-        eboIds[0] = 0; eboIds[1] = 0
+        for (i in 0 until slotCount) { vboIds[i] = 0; eboIds[i] = 0 }
         glyphAtlasTex = 0
         glyphAtlasTypeface = null
-        program = 0
-        vertCount = 0
-        idxCount = 0
+        progVec = 0; progTex = 0
+        activeProg = -1; currentBoundProg = -1
+        vertCount = 0; idxCount = 0
+        slotCursor = 0
         boundTexId = 0
     }
 
-    fun beginFrame(w: Int, h: Int, clearColorArgb: Int = 0xFF000000.toInt()) {
+    fun beginFrame(w: Int, h: Int, clearColorArgb: Int = 0xFF000000.toInt(), clearDepth: Boolean = true) {
         screenWInt = w.coerceAtLeast(1)
         screenHInt = h.coerceAtLeast(1)
         screenW = screenWInt.toFloat()
@@ -221,9 +236,12 @@ internal class Gles2dBatcher {
         vertCount = 0
         idxCount = 0
         boundTexId = 0
+        activeProg = -1
+        currentBoundProg = -1
 
         GLES20.glViewport(0, 0, screenWInt, screenHInt)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -233,16 +251,46 @@ internal class Gles2dBatcher {
         val g = ((clearColorArgb shr 8) and 0xFF) / 255f
         val b = (clearColorArgb and 0xFF) / 255f
         GLES20.glClearColor(r, g, b, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        if (clearDepth) {
+            GLES20.glClearDepthf(1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        } else {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        }
 
-        GLES20.glUseProgram(program)
-        GLES20.glUniform2f(uScreenSizeLoc, screenW, screenH)
+        // Upload screen size uniform once per frame to each shader
+        GLES20.glUseProgram(progTex)
+        GLES20.glUniform2f(uScreenTexLoc, screenW, screenH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTexLoc, 0)
-        GLES20.glEnableVertexAttribArray(aPosLoc)
-        GLES20.glEnableVertexAttribArray(aUvLoc)
-        GLES20.glEnableVertexAttribArray(aModeLoc)
-        GLES20.glEnableVertexAttribArray(aColorLoc)
+
+        GLES20.glUseProgram(progVec)
+        GLES20.glUniform2f(uScreenVecLoc, screenW, screenH)
+        currentBoundProg = PROG_VEC
+
+        GLES20.glEnableVertexAttribArray(attrPos)
+        GLES20.glEnableVertexAttribArray(attrUv)
+        GLES20.glEnableVertexAttribArray(attrMode)
+        GLES20.glEnableVertexAttribArray(attrColor)
+    }
+
+    /** Flush pending 2D primitives cleanly before an external 3D GPU shader draws at this Z-plane. */
+    fun pauseForExternalGl() {
+        flush()
+        currentBoundProg = -1
+        // Attribs 0 & 1 stay enabled continuously (shared with Gles3dRenderer -> saves 4 JNI calls/switch!)
+        GLES20.glDisableVertexAttribArray(attrMode)
+        GLES20.glDisableVertexAttribArray(attrColor)
+    }
+
+    /** Restore 2D batcher state after an external 3D GPU shader finishes. */
+    fun resumeAfterExternalGl() {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glEnableVertexAttribArray(attrMode)
+        GLES20.glEnableVertexAttribArray(attrColor)
+        currentBoundProg = -1
     }
 
     fun endFrame() {
@@ -250,10 +298,17 @@ internal class Gles2dBatcher {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
-        GLES20.glDisableVertexAttribArray(aPosLoc)
-        GLES20.glDisableVertexAttribArray(aUvLoc)
-        GLES20.glDisableVertexAttribArray(aModeLoc)
-        GLES20.glDisableVertexAttribArray(aColorLoc)
+        GLES20.glDisableVertexAttribArray(attrPos)
+        GLES20.glDisableVertexAttribArray(attrUv)
+        GLES20.glDisableVertexAttribArray(attrMode)
+        GLES20.glDisableVertexAttribArray(attrColor)
+    }
+
+    private fun selectProg(progId: Int) {
+        if (activeProg != progId) {
+            if (idxCount > 0) flush()
+            activeProg = progId
+        }
     }
 
     // =========================================================================
@@ -377,7 +432,8 @@ internal class Gles2dBatcher {
     ) {
         if (texId == 0) return
         if (opaqueFastPath && idxCount == 0 && tintArgb == 0xFFFFFFFF.toInt()) {
-            // Zero-blend opaque tile overwrite for full-screen RGB_565 backdrops (saves 3.55M Mali tile readbacks/frame!)
+            // Zero-blend, zero-discard, zero-branch opaque tile overwrite (3.55M Mali Early-Z fast path!)
+            activeProg = PROG_TEX
             boundTexId = texId
             val ax = tx(x0, y0); val ay = ty(x0, y0)
             val bx = tx(x0, y1); val by = ty(x0, y1)
@@ -389,6 +445,7 @@ internal class Gles2dBatcher {
             GLES20.glEnable(GLES20.GL_BLEND)
             return
         }
+        selectProg(PROG_TEX)
         if (boundTexId != texId && idxCount > 0) flush()
         boundTexId = texId
         ensureCapacity(4, 6)
@@ -461,6 +518,7 @@ internal class Gles2dBatcher {
 
     fun fillOval(left: Float, top: Float, right: Float, bottom: Float, colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         ensureCapacity(4, 6)
 
         val col = packPremulRgba(colorArgb)
@@ -486,6 +544,7 @@ internal class Gles2dBatcher {
         colorArgb: Int
     ) {
         if (count < 2 || (colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         val nVerts = count * 2
         val nIndices = (count - 1) * 6
         ensureCapacity(nVerts, nIndices)
@@ -518,6 +577,7 @@ internal class Gles2dBatcher {
 
     fun fillTriangle(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         ensureCapacity(3, 3)
         val col = packPremulRgba(colorArgb)
         val base = vertCount
@@ -538,6 +598,7 @@ internal class Gles2dBatcher {
     /** Zero-overhead indexed 4-vert convex quad (clockwise or CCW: p0 -> p1 -> p2 -> p3). */
     fun fillQuad(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float, colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         ensureCapacity(4, 6)
         val col = packPremulRgba(colorArgb)
         val base = vertCount
@@ -567,6 +628,7 @@ internal class Gles2dBatcher {
         x3: Float, y3: Float, c3: Int
     ) {
         if (((c0 or c1 or c2 or c3) ushr 24) == 0) return
+        selectProg(PROG_VEC)
         ensureCapacity(4, 6)
         val base = vertCount
         val va = vertArray
@@ -598,6 +660,7 @@ internal class Gles2dBatcher {
         val halfRingPx = max(strokeW * sc * 0.5f, 0.65f)
         val minR = min(rx, ry) * sc
         if (minR > 3f && abs(rx - ry) <= max(rx, ry) * 0.68f) {
+            selectProg(PROG_VEC)
             ensureCapacity(4, 6)
             val col = packPremulRgba(colorArgb)
             val pad = (halfRingPx + 1.0f) / sc
@@ -626,6 +689,7 @@ internal class Gles2dBatcher {
 
     fun fillRect(left: Float, top: Float, right: Float, bottom: Float, colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         ensureCapacity(4, 6)
         val col = packPremulRgba(colorArgb)
         val ax = tx(left, top); val ay = ty(left, top)
@@ -682,6 +746,7 @@ internal class Gles2dBatcher {
         val ex = (dx * invLen) * (hw * 0.45f)
         val ey = (dy * invLen) * (hw * 0.45f)
 
+        selectProg(PROG_VEC)
         ensureCapacity(4, 6)
         val col = packPremulRgba(colorArgb)
         val p0x = sx0 - ex; val p0y = sy0 - ey
@@ -776,6 +841,7 @@ internal class Gles2dBatcher {
 
     fun fillPath(colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         if (pathCount > curSubStart) finishCurrentSubpath(closed = true)
         val col = packPremulRgba(colorArgb)
 
@@ -803,6 +869,7 @@ internal class Gles2dBatcher {
      */
     fun strokePath(strokeW: Float, colorArgb: Int) {
         if ((colorArgb ushr 24) == 0) return
+        selectProg(PROG_VEC)
         if (pathCount > curSubStart) finishCurrentSubpath(closed = false)
 
         val sc = currentScaleApprox()
@@ -1070,16 +1137,25 @@ internal class Gles2dBatcher {
     }
 
     fun flush() {
-        if (idxCount <= 0 || vertCount <= 0 || program == 0) {
+        if (idxCount <= 0 || vertCount <= 0 || progVec == 0) {
             vertCount = 0
             idxCount = 0
             return
         }
-        val slot = bufferSlot
-        bufferSlot = slot xor 1
+        val targetProg = if (activeProg < 0) PROG_VEC else activeProg
+        if (currentBoundProg != targetProg) {
+            GLES20.glUseProgram(if (targetProg == PROG_TEX) progTex else progVec)
+            currentBoundProg = targetProg
+        }
 
+        // Rotate across 16 compact VBO/EBO slots & upload exact tight byte size via glBufferData!
+        // On ARM Mali TBDR, exact-size glBufferData on rotating slots NEVER triggers full-VBO CoW ghosting!
+        val slot = slotCursor
+        slotCursor = (slot + 1) and (slotCount - 1)
         val vbo = vboIds[slot]
         val ebo = eboIds[slot]
+        val vBytes = vertCount * strideBytes
+        val iBytes = idxCount * 2
 
         vertBuf.clear()
         vertBuf.put(vertArray, 0, vertCount * strideInts)
@@ -1089,20 +1165,20 @@ internal class Gles2dBatcher {
         idxBuf.put(idxArray, 0, idxCount)
         idxBuf.position(0)
 
-        if (boundTexId != 0) {
+        if (targetProg == PROG_TEX && boundTexId != 0) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, boundTexId)
         }
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
-        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, vertCount * strideBytes, vertBuf)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vBytes, vertBuf, GLES20.GL_STREAM_DRAW)
 
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, ebo)
-        GLES20.glBufferSubData(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0, idxCount * 2, idxBuf)
+        GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, iBytes, idxBuf, GLES20.GL_STREAM_DRAW)
 
-        GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, strideBytes, 0)
-        GLES20.glVertexAttribPointer(aUvLoc, 2, GLES20.GL_FLOAT, false, strideBytes, 8)
-        GLES20.glVertexAttribPointer(aModeLoc, 1, GLES20.GL_FLOAT, false, strideBytes, 16)
-        GLES20.glVertexAttribPointer(aColorLoc, 4, GLES20.GL_UNSIGNED_BYTE, true, strideBytes, 20)
+        GLES20.glVertexAttribPointer(attrPos, 2, GLES20.GL_FLOAT, false, strideBytes, 0)
+        GLES20.glVertexAttribPointer(attrUv, 2, GLES20.GL_FLOAT, false, strideBytes, 8)
+        GLES20.glVertexAttribPointer(attrMode, 1, GLES20.GL_FLOAT, false, strideBytes, 16)
+        GLES20.glVertexAttribPointer(attrColor, 4, GLES20.GL_UNSIGNED_BYTE, true, strideBytes, 20)
 
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, idxCount, GLES20.GL_UNSIGNED_SHORT, 0)
 
@@ -1126,13 +1202,41 @@ internal class Gles2dBatcher {
 
     companion object {
         private const val TAG = "Gles2dBatcher"
+        private const val PROG_VEC = 0
+        private const val PROG_TEX = 1
         private val FLOAT_ONE_BITS = java.lang.Float.floatToRawIntBits(1f)
         private val FLOAT_NEG_ONE_BITS = java.lang.Float.floatToRawIntBits(-1f)
         private val MODE_OVAL_BITS = java.lang.Float.floatToRawIntBits(1f)
         private val MODE_STROKE_BITS = java.lang.Float.floatToRawIntBits(2f)
         private val MODE_TEX_BITS = java.lang.Float.floatToRawIntBits(3f)
 
-        private const val VERTEX_SHADER = """
+        // 1. ZERO-BRANCH, ZERO-DISCARD Textured Shader (peak Mali Early-Z/FPK for 3.55M px backdrops & sprites!)
+        private const val VS_TEX = """
+            attribute vec2 aPos;
+            attribute vec2 aUv;
+            attribute vec4 aColor;
+            uniform vec2 uScreenSize;
+            varying vec2 vUv;
+            varying vec4 vColor;
+            void main() {
+                vec2 ndc = (aPos / uScreenSize) * 2.0 - 1.0;
+                gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+                vUv = aUv;
+                vColor = aColor;
+            }
+        """
+        private const val FS_TEX = """
+            precision mediump float;
+            varying vec2 vUv;
+            varying vec4 vColor;
+            uniform sampler2D uTex;
+            void main() {
+                gl_FragColor = texture2D(uTex, vUv) * vColor;
+            }
+        """
+
+        // 2. Unified Vector & Analytic-SDF Shader (ZERO flushes between Gouraud quads, lines, ovals & rings!)
+        private const val VS_VEC = """
             attribute vec2 aPos;
             attribute vec2 aUv;
             attribute float aMode;
@@ -1149,33 +1253,29 @@ internal class Gles2dBatcher {
                 vMode = aMode;
             }
         """
-
-        private const val FRAGMENT_SHADER = """
+        private const val FS_VEC = """
             precision mediump float;
             varying vec2 vUv;
             varying vec4 vColor;
             varying float vMode;
-            uniform sampler2D uTex;
             void main() {
-                if (vMode > 3.5) {
+                if (vMode < 0.5) {
+                    gl_FragColor = vColor;
+                } else if (vMode > 3.5) {
                     float innerR = (vMode - 4.0) / 0.95;
                     float r = length(vUv);
                     if (r > 1.0 || r < innerR - 0.14) discard;
                     float outerA = 1.0 - smoothstep(0.86, 1.0, r);
                     float innerA = smoothstep(innerR - 0.14, innerR, r);
                     gl_FragColor = vColor * (outerA * innerA);
-                } else if (vMode > 2.5) {
-                    gl_FragColor = texture2D(uTex, vUv) * vColor;
                 } else if (vMode > 1.5) {
                     float edge = 1.0 - smoothstep(0.50, 1.0, abs(vUv.y));
                     gl_FragColor = vColor * edge;
-                } else if (vMode > 0.5) {
+                } else {
                     float d = dot(vUv, vUv);
                     if (d > 1.0) discard;
                     float edge = 1.0 - smoothstep(0.76, 1.0, d);
                     gl_FragColor = vColor * edge;
-                } else {
-                    gl_FragColor = vColor;
                 }
             }
         """

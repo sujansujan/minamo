@@ -11,9 +11,9 @@ import android.view.Surface
 
 /**
  * Lightweight, leak-free EGL14 / OpenGL ES 2.0 surface host for `minamo` live wallpaper.
- * - Zero depth/stencil attachments (minimal VRAM).
+ * - On-chip 16-bit tile depth buffer (0 DRAM bandwidth on Mali TBDR when cleared per frame) for
+ *   hardware Z-buffered 3D GPU fish skinning & inverted-hull silhouettes.
  * - Full `destroy()` releases every EGL & GL resource cleanly (0.0 MB Graphics RAM when hidden).
- * - Uses swapInterval = 0 because Choreographer VSync already paces frames cleanly without stalling.
  */
 internal class MinamoGlesHost {
 
@@ -22,6 +22,9 @@ internal class MinamoGlesHost {
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var eglConfig: EGLConfig? = null
     private var attachedSurface: Surface? = null
+
+    var hasDepthBuffer: Boolean = false
+        private set
 
     val isReady: Boolean
         get() = eglDisplay != EGL14.EGL_NO_DISPLAY &&
@@ -42,19 +45,31 @@ internal class MinamoGlesHost {
                 Log.w(TAG, "eglInitialize failed")
                 return false
             }
-            // Prefer opaque RGBX_8888 (ALPHA_SIZE=0) so HWC skips bottom-layer alpha blending; fall back to RGBA_8888
-            val opaqueAttribs = intArrayOf(
+
+            // Prefer opaque RGBX_8888 + 16-bit tile depth buffer (0 DRAM cost on Mali TBDR!)
+            val opaqueDepthAttribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_ALPHA_SIZE, 0,
-                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_DEPTH_SIZE, 16,
                 EGL14.EGL_STENCIL_SIZE, 0,
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_NONE
             )
-            val fallbackAttribs = intArrayOf(
+            val rgbaDepthAttribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 16,
+                EGL14.EGL_STENCIL_SIZE, 0,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_NONE
+            )
+            val fallbackNoDepthAttribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
@@ -67,10 +82,14 @@ internal class MinamoGlesHost {
             )
             val configs = arrayOfNulls<EGLConfig>(1)
             val numConfigs = IntArray(1)
-            val choseOpaque = EGL14.eglChooseConfig(disp, opaqueAttribs, 0, configs, 0, 1, numConfigs, 0) &&
-                numConfigs[0] > 0 && configs[0] != null
-            if (!choseOpaque) {
-                if (!EGL14.eglChooseConfig(disp, fallbackAttribs, 0, configs, 0, 1, numConfigs, 0) ||
+            hasDepthBuffer = true
+            val okCfg = (EGL14.eglChooseConfig(disp, opaqueDepthAttribs, 0, configs, 0, 1, numConfigs, 0) &&
+                numConfigs[0] > 0 && configs[0] != null) ||
+                (EGL14.eglChooseConfig(disp, rgbaDepthAttribs, 0, configs, 0, 1, numConfigs, 0) &&
+                    numConfigs[0] > 0 && configs[0] != null)
+            if (!okCfg) {
+                hasDepthBuffer = false
+                if (!EGL14.eglChooseConfig(disp, fallbackNoDepthAttribs, 0, configs, 0, 1, numConfigs, 0) ||
                     numConfigs[0] <= 0 || configs[0] == null
                 ) {
                     Log.w(TAG, "eglChooseConfig failed")
@@ -130,7 +149,8 @@ internal class MinamoGlesHost {
         return EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
     }
 
-    fun swapBuffers(): Boolean {
+    @Suppress("UNUSED_PARAMETER")
+    fun swapBuffers(dmgX: Int = 0, dmgY: Int = 0, dmgW: Int = 0, dmgH: Int = 0): Boolean {
         if (!isReady) return false
         val ok = EGL14.eglSwapBuffers(eglDisplay, eglSurface)
         if (!ok) {

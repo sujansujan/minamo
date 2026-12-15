@@ -1,4 +1,5 @@
 HSPLcom/example/koipond/Gles2dBatcher;->**(**)**
+HSPLcom/example/koipond/Gles3dRenderer;->**(**)**
 HSPLcom/example/koipond/MinamoCanvas;->**(**)**
 HSPLcom/example/koipond/MinamoPath;->**(**)**
 HSPLcom/example/koipond/MinamoPaint;->**(**)**
