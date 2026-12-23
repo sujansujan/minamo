@@ -25,6 +25,8 @@ internal class Gles3dRenderer {
     // -------------------------------------------------------------------------
     // Program 1: GPU 8-Joint Spine-Skinned Volumetric Betta Torso
     // -------------------------------------------------------------------------
+    val diorama = GlesDioramaRenderer()
+
     private var progBetta = 0
     // Packed uniform array locations (1 JNI glUniform4fv call instead of 10-16 separate JNI calls/fish!)
     private var bBlockLoc = -1       // vec4 uBlock[7]: [0]=screen/depth, [1]=params, [2..6]=colors
@@ -121,6 +123,7 @@ internal class Gles3dRenderer {
             if (progMate != 0) GLES20.glDeleteProgram(progMate)
             if (progPlant != 0) GLES20.glDeleteProgram(progPlant)
         }
+        diorama.release(hasCtx)
         bettaVbo = 0; bettaEbo = 0; bettaIdxCount = 0
         mateVbo = 0; mateEbo = 0; mateIdxCount = 0
         for (i in 0 until 3) { plantVbo[i] = 0; plantEbo[i] = 0; plantIdxCount[i] = 0 }

@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var rowPreviewSceneBar: LinearLayout
     private lateinit var btnPreviewOcean: TextView
     private lateinit var btnPreviewAquarium: TextView
+    private lateinit var btnPreviewHome: TextView
     private lateinit var pondBoxContainer: LinearLayout
     private lateinit var textPondBoxTitle: TextView
     private lateinit var pondActionBar: View
@@ -67,6 +68,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var textSceneDesc: TextView
     private lateinit var btnBiomeOcean: TextView
     private lateinit var btnBiomeAquarium: TextView
+    private lateinit var btnBiomeHome: TextView
     private lateinit var btnPresetDaylight: TextView
     private lateinit var btnPresetDusk: TextView
     private lateinit var btnPresetOled: TextView
@@ -218,6 +220,7 @@ class SettingsActivity : AppCompatActivity() {
         rowPreviewSceneBar = findViewById(R.id.rowPreviewSceneBar)
         btnPreviewOcean = findViewById(R.id.btnPreviewOcean)
         btnPreviewAquarium = findViewById(R.id.btnPreviewAquarium)
+        btnPreviewHome = findViewById(R.id.btnPreviewHome)
         pondBoxContainer = findViewById(R.id.pondBoxContainer)
         textPondBoxTitle = findViewById(R.id.textPondBoxTitle)
         pondActionBar = findViewById(R.id.pondActionBar)
@@ -242,6 +245,7 @@ class SettingsActivity : AppCompatActivity() {
         textSceneDesc = findViewById(R.id.textSceneDesc)
         btnBiomeOcean = findViewById(R.id.btnBiomeOcean)
         btnBiomeAquarium = findViewById(R.id.btnBiomeAquarium)
+        btnBiomeHome = findViewById(R.id.btnBiomeHome)
         btnPresetDaylight = findViewById(R.id.btnPresetDaylight)
         btnPresetDusk = findViewById(R.id.btnPresetDusk)
         btnPresetOled = findViewById(R.id.btnPresetOled)
@@ -306,7 +310,7 @@ class SettingsActivity : AppCompatActivity() {
         navAbout.setOnClickListener { haptic(it); switchTab(3) }
 
         minamoPreviewView.onSpeciesRandomized = { speciesStr, timeLabel ->
-            if (currentConfig.sceneBiome != SceneBiome.AQUARIUM) {
+            if (currentConfig.sceneBiome == SceneBiome.OCEAN) {
                 textBiomeStatus.text = "biome ... " + speciesStr
                 textBiomeStatus.contentDescription = "Active ocean biome: " + speciesStr
             }
@@ -356,11 +360,18 @@ class SettingsActivity : AppCompatActivity() {
                 haptic(it)
                 val visitor = minamoPreviewView.shuffleEcosystem()
                 textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_accent2))
-                if (currentConfig.sceneBiome == SceneBiome.AQUARIUM) {
-                    textBiomeStatus.text = "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
-                    textHuntStatus.text = "aquarium ... ~ refreshed bettas & tankmates!"
-                } else {
-                    textHuntStatus.text = "ocean ... ~ " + visitor + " gliding past window"
+                when (currentConfig.sceneBiome) {
+                    SceneBiome.AQUARIUM -> {
+                        textBiomeStatus.text = "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
+                        textHuntStatus.text = "aquarium ... ~ refreshed bettas & tankmates!"
+                    }
+                    SceneBiome.HIMALAYAN_HOME -> {
+                        textBiomeStatus.text = "home ... " + minamoPreviewView.simulation.activeHomeSummary
+                        textHuntStatus.text = "home ... ~ " + visitor
+                    }
+                    SceneBiome.OCEAN -> {
+                        textHuntStatus.text = "ocean ... ~ " + visitor + " gliding past window"
+                    }
                 }
             }
         }
@@ -369,20 +380,28 @@ class SettingsActivity : AppCompatActivity() {
             contentDescription = "Summon predator fish or curious aquarium cat"
             setOnClickListener {
                 haptic(it)
-                if (currentConfig.sceneBiome == SceneBiome.AQUARIUM) {
-                    if (!currentConfig.enableCatVisitor) {
-                        updateConfig(currentConfig.copy(enableCatVisitor = true))
+                when (currentConfig.sceneBiome) {
+                    SceneBiome.AQUARIUM -> {
+                        if (!currentConfig.enableCatVisitor) {
+                            updateConfig(currentConfig.copy(enableCatVisitor = true))
+                        }
+                        val catEvent = minamoPreviewView.summonPredatorNow()
+                        textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
+                        textHuntStatus.text = "aquarium ... ! " + catEvent
                     }
-                    val catEvent = minamoPreviewView.summonPredatorNow()
-                    textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
-                    textHuntStatus.text = "aquarium ... ! " + catEvent
-                } else {
-                    if (!currentConfig.huntMode.isEnabled) {
-                        updateConfig(currentConfig.copy(huntMode = HuntMode.NATURAL))
+                    SceneBiome.HIMALAYAN_HOME -> {
+                        val homeEvent = minamoPreviewView.summonPredatorNow()
+                        textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_accent3))
+                        textHuntStatus.text = "home ... * " + homeEvent
                     }
-                    val predName = minamoPreviewView.summonPredatorNow()
-                    textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
-                    textHuntStatus.text = "event ... ! " + predName + " hunting"
+                    SceneBiome.OCEAN -> {
+                        if (!currentConfig.huntMode.isEnabled) {
+                            updateConfig(currentConfig.copy(huntMode = HuntMode.NATURAL))
+                        }
+                        val predName = minamoPreviewView.summonPredatorNow()
+                        textHuntStatus.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.ascii_warn))
+                        textHuntStatus.text = "event ... ! " + predName + " hunting"
+                    }
                 }
             }
         }
@@ -433,8 +452,10 @@ class SettingsActivity : AppCompatActivity() {
         }
         btnPreviewOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
         btnPreviewAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
+        btnPreviewHome.setOnClickListener { haptic(it); switchScene(SceneBiome.HIMALAYAN_HOME) }
         btnBiomeOcean.setOnClickListener { haptic(it); switchScene(SceneBiome.OCEAN) }
         btnBiomeAquarium.setOnClickListener { haptic(it); switchScene(SceneBiome.AQUARIUM) }
+        btnBiomeHome.setOnClickListener { haptic(it); switchScene(SceneBiome.HIMALAYAN_HOME) }
 
         // Card 1: Lighting Presets (cleanly apply to whichever scene is active!)
         fun applyLightingPreset(label: String, preset: WallpaperConfig) {
@@ -712,24 +733,33 @@ class SettingsActivity : AppCompatActivity() {
         minamoPreviewView.config = currentConfig
         updateSolarScrubberUi()
         val isAquarium = currentConfig.sceneBiome == SceneBiome.AQUARIUM
+        val isHome = currentConfig.sceneBiome == SceneBiome.HIMALAYAN_HOME
 
-        textBiomeStatus.text = if (isAquarium) {
-            "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
-        } else {
-            "biome ... " + minamoPreviewView.simulation.activeSpeciesSummary
+        textBiomeStatus.text = when (currentConfig.sceneBiome) {
+            SceneBiome.AQUARIUM -> "aquarium ... " + minamoPreviewView.simulation.activeAquariumSummary
+            SceneBiome.HIMALAYAN_HOME -> "home ... " + minamoPreviewView.simulation.activeHomeSummary
+            SceneBiome.OCEAN -> "biome ... " + minamoPreviewView.simulation.activeSpeciesSummary
         }
         textPondBoxTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN WINDOW · tap water to feed"
             SceneBiome.AQUARIUM -> "BETTA TANK · tap water to feed · rim for cat"
+            SceneBiome.HIMALAYAN_HOME -> "PAPER HOME · tap house for lights · maize for breeze"
         }
-        btnSummonPredator.text = if (isAquarium) "cat" else "predator"
+        findViewById<TextView>(R.id.btnShuffleFish).text = if (isHome) "breeze" else "shuffle"
+        btnSummonPredator.text = when (currentConfig.sceneBiome) {
+            SceneBiome.AQUARIUM -> "cat"
+            SceneBiome.HIMALAYAN_HOME -> "lights"
+            SceneBiome.OCEAN -> "predator"
+        }
         textSceneDesc.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "coral reef, whales, rays & open ocean horizon"
             SceneBiome.AQUARIUM -> "planted betta tank, rasboras, glass catfish & curious cat"
+            SceneBiome.HIMALAYAN_HOME -> "stop-motion paper diorama of your himalayan home & maize field"
         }
         textSceneSettingsTitle.text = when (currentConfig.sceneBiome) {
             SceneBiome.OCEAN -> "OCEAN OPTIONS"
             SceneBiome.AQUARIUM -> "BETTA TANK OPTIONS"
+            SceneBiome.HIMALAYAN_HOME -> "PAPER HOME OPTIONS"
         }
         groupAquariumOnly.visibility = if (isAquarium) View.VISIBLE else View.GONE
         groupOutdoorOnly.visibility = if (isAquarium) View.GONE else View.VISIBLE
@@ -779,8 +809,10 @@ class SettingsActivity : AppCompatActivity() {
         // Card 1 & Preview Scene Bar: Scene + Highlight active lighting preset if matched
         stylePill(btnPreviewOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
         stylePill(btnPreviewAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
+        stylePill(btnPreviewHome, currentConfig.sceneBiome == SceneBiome.HIMALAYAN_HOME, "Paper Home scene")
         stylePill(btnBiomeOcean, currentConfig.sceneBiome == SceneBiome.OCEAN, "Ocean scene")
         stylePill(btnBiomeAquarium, currentConfig.sceneBiome == SceneBiome.AQUARIUM, "Betta Tank scene")
+        stylePill(btnBiomeHome, currentConfig.sceneBiome == SceneBiome.HIMALAYAN_HOME, "Paper Home scene")
 
         val isOledPreset = currentConfig.paletteFamily == PaletteFamily.AMOLED
         val isDuskPreset = !isOledPreset && currentConfig.paletteFamily == PaletteFamily.EMBER && currentConfig.timeCycleMode == TimeCycleMode.DUSK

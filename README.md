@@ -1,16 +1,41 @@
-# minamo — Split-View ASCII Ocean Window & Zen Pond Live Wallpaper
+# Minamo
 
-`split-view ascii ocean window that shifts with the sun. nothing else.`
+A peaceful, battery-friendly Android live wallpaper with three handcrafted living scenes that change naturally with the time of day and weather.
 
-## Features
-- **Plain-Text Monospace Everything**: Both the live wallpaper and the 3-tab app UI (`[1 pond]`, `[2 set]`, `[3 about]`) are built strictly from JetBrains Mono characters with ligatures disabled (`liga 0, calt 0`), square corners, 1dp hairline borders, and zero Material icons.
-- **Solar Light & Dark Mode Following the Sun**: Automatically tracks seasonal sunrise/sunset across a 6-keyframe CIE LAB perceptual curve with a WCAG contrast guard — crisp sunlit Lagoon Light paper by day, warm horizon gradients at dawn/dusk, and starry dark/AMOLED indigo by night, reporting native `WallpaperColors` so Android's clock & launcher text adapt automatically. Includes a live 24-hour solar scrubber in the preview tab.
-- **Ocean Window & Zen Pond Biomes**:
-  - **Ocean Window**: Open-ocean horizon with sun/moon water glitter paths, soaring seabirds, distant sailboat & blinking night lighthouse, foreground coral reef & swaying anemones, bubbling giant clam, and unified ocean swell currents.
-  - **Zen Pond**: Floating lotus lily pads with dangling roots, shoreline mossy rock frog/turtle, and drifting origami paper boat.
-- **Natural 3D Swim Physics & Rich Ocean Variety**:
-  - Continuous 3D `yaw` heading with smooth horizontal foreshortening (`scaleX`) and gentle pitch banking, open-window edge crossings rotating through **15 distinct species** (green sea turtle, spotted eagle ray, moorish idol, yellowfin tuna, emperor angelfish, reef lionfish, spotted puffer, golden dorado, clownfish, regal tang, mandarin dragonet, kohaku koi, and 3D boid schools of blue chromis, silver sardines & sunset anthias).
-  - **Periodic Ocean Giants**: Humpback whales (with surface water spouts), orcas, breaching bottlenose dolphin pods leaping above the 1D spring-wave meniscus, whale sharks, giant oceanic mantas, and nocturnal giant squid — with schooling baitfish parting naturally around passing giants.
-- **Interactive & Battery-Efficient**:
-  - Tap to drop food or gently startle fish, hold for bottom-feeder algae wafers, and **drag across the water** to send ripples and leave glowing **night bioluminescent plankton wakes**.
-  - VSYNC `Choreographer` rendering with adaptive FPS (20fps calm / 30–60fps active / 15fps eco & thermal throttle), cached single-call sky & water `LinearGradient` shaders, 15s palette snapshot caching, zero per-frame allocations, and low-power `TYPE_GAME_ROTATION_VECTOR` hardware-batched parallax.
+## Scenes
+
+### 1. Himalayan Paper Home *(New in v4.5.0)*
+A handcrafted Japanese torn-paper (*washi*) miniature of a home in Pokhara, Nepal beneath the Annapurna and Machhapuchhre (Fishtail) peaks:
+- **Handmade Paper World**: Every part of the scene—sky, drifting clouds, mountains, wooded hills, neighbouring Pokhara houses, corrugated blue roof, covered motorbike under the canopy, footpath, and maize field—shares the same tactile torn-paper craft.
+- **Natural Sky & Clouds**: Layered paper clouds drift slowly across the sky and clear away naturally, leaving open blue skies by day and starry skies with a paper crescent moon at night.
+- **Living Family & Neighbourhood Moments**:
+  - **Father & Mother** occasionally step out onto the front veranda (*pidi*)—sometimes alone, sometimes together—to wave warmly before heading back inside.
+  - **Sunbathing on Sunny Days**: On clear sunny days, you and your wife sit outside on a woven straw *sukul* mat with a bowl of winter tangerines (*suntala*), heading back indoors when evening or rain arrives.
+  - **Daytime Neighbour Tea Visits**: During the day, neighbours stroll up the grey footpath (never stepping in the maize) to say hello, where Mother greets them on the porch, goes inside to bring out steaming cups of Nepali tea (*chiya*), chats, and waves goodbye. At night, the neighbourhood stays quiet and peaceful.
+- **Interactive**:
+  - **Tap the house/porch** to invite family outside or make them wave back (or toggle the warm porch lanterns).
+  - **Tap the diagonal footpath** during the day to invite a neighbour up for tea.
+  - **Tap or swipe the sky** to send a gentle breeze through the clouds, spot soaring valley birds by day, or launch a shooting star at night.
+
+### 2. Betta Aquarium
+A calm desktop fish tank rendered smoothly in full 3D:
+- Flowing halfmoon betta fish that turn smoothly in every direction, accompanied by schooling rasboras, bottom-dwelling catfish, climbing shrimp, snails, and swaying underwater plants.
+- Overhead tank lighting shifts automatically from crisp daylight to warm evening and dim night mode.
+- **Interactive**: Tap the water to drop food, hold to drop sinking algae wafers for bottom dwellers, or drag to stir gentle ripples.
+
+### 3. Ocean Window
+A tranquil window into the open sea:
+- Sunlit waves, swaying coral reefs, darting reef fish, sea turtles, eagle rays, and occasional passing giants like whales, orcas, manta rays, and leaping dolphins.
+- Automatically shifts from bright coastal daylight to golden sunset and starry night with glowing water ripples.
+- **Interactive**: Tap to feed or gently startle fish, and drag across the water at night to leave glowing bioluminescent trails.
+
+## Designed for All-Day Battery Life
+- **Pauses instantly** whenever your screen turns off or another app is open—zero wasted battery in the background.
+- **No always-on sensors** draining power quietly.
+- **Ultra-lightweight**: Built to stay cool and smooth all day, with automatic Battery Saver and dark OLED-friendly night modes.
+- **Customizable**: Choose your scene, time of day (follow real sunlight or pick Dawn, Day, Sunset, or Night), weather (Clear, Rain, Snow, or Auto), color mood, and performance level (Eco, Balanced, or Smooth).
+
+## How to Install
+1. Open the [**Releases**](https://github.com/sujansujan/minamo/releases) page and download the latest `Minamo-v4.5.0-release.apk`.
+2. Tap the downloaded APK on your Android phone to install (Android 8.0 or newer).
+3. Open **Minamo**, pick your favorite scene and settings, and tap **Set Wallpaper**.

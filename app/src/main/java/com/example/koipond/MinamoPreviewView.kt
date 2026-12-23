@@ -227,6 +227,11 @@ class MinamoPreviewView @JvmOverloads constructor(
     override fun performClick(): Boolean = super.performClick()
 
     fun shuffleEcosystem(): String {
+        if (config.sceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            val msg = simulation.triggerHomeShowcaseNow()
+            invalidate()
+            return msg
+        }
         val now = System.nanoTime()
         simulation.randomizeEcosystemOnUnlock(now, preserveElderCrown = false)
         val snap = TimeOfDayPalette.resolve(
@@ -245,6 +250,11 @@ class MinamoPreviewView @JvmOverloads constructor(
     fun summonPredatorNow(): String {
         if (config.sceneBiome == SceneBiome.AQUARIUM) {
             val msg = simulation.summonAquariumCatNow()
+            invalidate()
+            return msg
+        }
+        if (config.sceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            val msg = simulation.homeDiorama.onTouch(renderWidth * 0.58f, renderHeight * 0.58f, renderWidth.toFloat(), renderHeight.toFloat())
             invalidate()
             return msg
         }

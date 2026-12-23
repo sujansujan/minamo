@@ -272,7 +272,8 @@ object TimeOfDayPalette {
         val isLightSurface: Boolean,
         val lunarPhaseIndex: Int, // 0=Waxing Crescent, 1=Half Moon, 2=Full Moon, 3=Waning Crescent
         val timeLabel: String,
-        val autoWeatherSlot: Int = 0 // Seeded per 30-min clock block for organic calm AUTO weather
+        val autoWeatherSlot: Int = 0, // Seeded per 30-min clock block for organic calm AUTO weather
+        val hourFloat: Float = 12f    // Continuous 0..24 fractional hour for smooth 24h relighting
     )
 
     // Snapshot cache: eliminates per-frame Calendar/String allocations (recomputed every 15s or on config change)
@@ -410,12 +411,20 @@ object TimeOfDayPalette {
             }
         }
 
+        val resolvedHour = when (mode) {
+            TimeCycleMode.DAWN -> 6.1f
+            TimeCycleMode.NOON -> 12.2f
+            TimeCycleMode.DUSK -> 17.7f
+            TimeCycleMode.NIGHT -> 22.4f
+            TimeCycleMode.AUTO_REALTIME -> fractionalHour
+        }
         val familyAdjusted = tintForFamily(baseSnap.colors, family, themeMode)
         val guardedColors = enforceContrastGuard(familyAdjusted)
         return baseSnap.copy(
             colors = guardedColors,
             isLightSurface = guardedColors.isLightSurface,
-            autoWeatherSlot = weatherSlot
+            autoWeatherSlot = weatherSlot,
+            hourFloat = resolvedHour
         )
     }
 

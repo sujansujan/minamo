@@ -530,10 +530,20 @@ class MinamoSimulation {
     internal val aquariumEngine: AquariumBiotopeEngine
         get() = aquariumEngineLazy.value
 
+    private val homeDioramaLazy = lazy(LazyThreadSafetyMode.NONE) {
+        HomeDioramaEngine().also { eng -> appContext?.let { eng.attachContext(it) } }
+    }
+    internal val homeDiorama: HomeDioramaEngine
+        get() = homeDioramaLazy.value
+
     val activeAquariumSummary: String
         get() = aquariumEngine.activeCommunitySummary
 
+    val activeHomeSummary: String
+        get() = homeDiorama.activeSummary
+
     fun summonAquariumCatNow(): String = aquariumEngine.summonCatVisitNow()
+    fun triggerHomeShowcaseNow(): String = homeDiorama.triggerShowcaseEvent()
 
     private fun releaseOceanBackdropCache() {
         backdropGradPaint.shader = null
@@ -549,6 +559,9 @@ class MinamoSimulation {
         releaseOceanBackdropCache()
         if (aquariumEngineLazy.isInitialized()) {
             aquariumEngine.releaseCaches()
+        }
+        if (homeDioramaLazy.isInitialized()) {
+            homeDiorama.releaseCaches()
         }
     }
 
@@ -640,6 +653,9 @@ class MinamoSimulation {
 
     fun attachContext(context: Context) {
         appContext = context.applicationContext
+        if (homeDioramaLazy.isInitialized()) {
+            homeDiorama.attachContext(context.applicationContext)
+        }
     }
 
     private fun ensureBundledFontLoaded() {
@@ -993,6 +1009,10 @@ class MinamoSimulation {
             aquariumEngine.onTouch(screenX, screenY)
             return
         }
+        if (lastSceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            homeDiorama.onTouch(screenX, screenY, viewportWidthPx, viewportHeightPx)
+            return
+        }
         val c = (screenX / cellWidthPx).coerceIn(2f, (gridCols - 3).toFloat())
         val r = (screenY / cellHeightPx).coerceIn(2f, (gridRows - 4).toFloat())
 
@@ -1080,6 +1100,10 @@ class MinamoSimulation {
             aquariumEngine.onLongPress(screenX, screenY)
             return
         }
+        if (lastSceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            homeDiorama.triggerShowcaseEvent()
+            return
+        }
         val c = (screenX / cellWidthPx).coerceIn(4f, (gridCols - 5).toFloat())
         val r = (screenY / cellHeightPx).coerceIn(2f, (gridRows - 4).toFloat())
         injectSurfaceRipple(c, 5.4f)
@@ -1104,6 +1128,10 @@ class MinamoSimulation {
     fun onDrag(screenX: Float, screenY: Float, deltaX: Float = 0f) {
         if (lastSceneBiome == SceneBiome.AQUARIUM) {
             aquariumEngine.onDrag(screenX, screenY, deltaX)
+            return
+        }
+        if (lastSceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            homeDiorama.onDrag(screenX, screenY, deltaX, viewportWidthPx, viewportHeightPx)
             return
         }
         val c = (screenX / cellWidthPx).coerceIn(2f, (gridCols - 3).toFloat())
@@ -1229,6 +1257,27 @@ class MinamoSimulation {
         lastSceneBiome = config.sceneBiome
         if (prevBiome == SceneBiome.AQUARIUM && config.sceneBiome != SceneBiome.AQUARIUM && aquariumEngineLazy.isInitialized()) {
             aquariumEngine.releaseCaches()
+        }
+        if (prevBiome == SceneBiome.HIMALAYAN_HOME && config.sceneBiome != SceneBiome.HIMALAYAN_HOME && homeDioramaLazy.isInitialized()) {
+            homeDiorama.releaseCaches()
+            canvas.gles3d?.diorama?.release()
+        }
+        if (config.sceneBiome == SceneBiome.HIMALAYAN_HOME) {
+            if (prevBiome != SceneBiome.HIMALAYAN_HOME) {
+                releaseOceanBackdropCache()
+            }
+            homeDiorama.updateAndRender(
+                canvas = canvas,
+                dt = clampedDt,
+                config = config,
+                snapshot = snapshot,
+                parallaxX = parallaxX,
+                parallaxY = parallaxY,
+                isBatterySaver = isBatterySaver,
+                isWallpaperMode = isWallpaperMode
+            )
+            hasHighMotionActivity = homeDiorama.isHighMotion
+            return
         }
         if (config.sceneBiome == SceneBiome.AQUARIUM) {
             if (prevBiome != SceneBiome.AQUARIUM) {
